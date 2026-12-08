@@ -1500,4 +1500,55 @@ describe("agent-server auth and REST/WS API", () => {
     expect(testJson.reply).toBe("OK");
     expect(typeof testJson.duration_ms).toBe("number");
   });
+
+  it("enforces allowed_displays across GET /displays, GET /stream, and computer.click even in YOLO", async () => {
+    const h = await createTestServerHarness();
+    const uiHeaders = {
+      Authorization: `Bearer ${h.token}`,
+      "Content-Type": "application/json",
+      "X-Danzz-Client": "desktop-ui"
+    };
+
+    // Restrict AI access to a specific display ID ("HDMI-5"); FakeDesktopRuntime has "display-1".
+    const putRes = await fetch(`${h.baseUrl}/settings`, {
+      method: "PUT",
+      headers: uiHeaders,
+      body: JSON.stringify({
+        direct_actions_approval_mode: "yolo",
+        allowed_displays: ["HDMI-5"]
+      })
+    });
+    expect(putRes.status).toBe(200);
+
+    // Filtered GET /displays hides "display-1", while ?all=1 for Desktop UI still lists it.
+    const filteredDisplays = (await (
+      await fetch(`${h.baseUrl}/displays`, { headers: uiHeaders })
+    ).json()) as { displays: Array<{ id: string }> };
+    expect(filteredDisplays.displays).toHaveLength(0);
+
+    const allDisplays = (await (
+      await fetch(`${h.baseUrl}/displays?all=1`, { headers: uiHeaders })
+    ).json()) as { displays: Array<{ id: string }> };
+    expect(allDisplays.displays.length).toBeGreaterThan(0);
+    const hiddenId = allDisplays.displays[0]!.id;
+
+    // Stream and click on excluded display are rejected with 403 PERMISSION_DENIED.
+    const streamDenied = await fetch(
+      `${h.baseUrl}/stream?display_id=${encodeURIComponent(hiddenId)}`,
+      { headers: uiHeaders }
+    );
+    expect(streamDenied.status).toBe(403);
+
+    const clickDenied = await fetch(`${h.baseUrl}/actions`, {
+      method: "POST",
+      headers: uiHeaders,
+      body: JSON.stringify({
+        tool: "computer.click",
+        arguments: { x: 100, y: 100, display_id: hiddenId }
+      })
+    });
+    expect(clickDenied.status).toBe(403);
+    const clickJson = (await clickDenied.json()) as { error: { code: string } };
+    expect(clickJson.error.code).toBe("PERMISSION_DENIED");
+  });
 });

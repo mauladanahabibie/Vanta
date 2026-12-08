@@ -15,7 +15,8 @@ export const ALLOWED_SETTING_KEYS = [
   "theme",
   "mcp_scopes",
   "external_agent_mode",
-  "blocked_apps"
+  "blocked_apps",
+  "allowed_displays"
 ] as const;
 
 export type AllowedSettingKey = (typeof ALLOWED_SETTING_KEYS)[number];

@@ -1,7 +1,10 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import fs from "node:fs";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import os from "node:os";
+import path from "node:path";
 import { WebSocket, WebSocketServer } from "ws";
 import type { ApprovalMode, ErrorCode, ModelInfo } from "@danzz/contracts";
 import { DesktopRuntimeError } from "@danzz/runtime-client";
@@ -12,9 +15,13 @@ import {
   OPENCODE_HOP_BASE_URL,
   OpenAICompatProvider,
   OpenCodeHopProvider,
+  filterAllowedDisplays,
   filterVisibleWindows,
+  filterWindowsByAllowedDisplays,
   getBlockedWindowRects,
   hashArgs,
+  isDisplayAllowed,
+  normalizeAllowedDisplays,
   normalizeBlockedApps,
   type AgentRunner,
   type AllowedSettingKey,
@@ -308,7 +315,7 @@ function validateSettingEntry(key: AllowedSettingKey, value: unknown): void {
     }
     return;
   }
-  if (key === "blocked_apps") {
+  if (key === "blocked_apps" || key === "allowed_displays") {
     if (
       !Array.isArray(value) ||
       !value.every((item) => typeof item === "string")
@@ -316,7 +323,7 @@ function validateSettingEntry(key: AllowedSettingKey, value: unknown): void {
       throw new HttpError(
         400,
         "INVALID_ARGUMENT",
-        "blocked_apps must be an array of app name strings"
+        `${key} must be an array of strings`
       );
     }
     return;
@@ -642,7 +649,21 @@ export function createAgentServer(
     }
 
     if (isStreamRoute) {
+      const allowedDisplays = normalizeAllowedDisplays(
+        deps.store.getSetting("allowed_displays")
+      );
       const rawDisplayId = url.searchParams.get("display_id")?.trim() || undefined;
+      if (rawDisplayId && !isDisplayAllowed(rawDisplayId, allowedDisplays)) {
+        sendError(
+          res,
+          403,
+          "PERMISSION_DENIED",
+          `Display '${rawDisplayId}' is excluded by operator Display Access policy`
+        );
+        return;
+      }
+      const effectiveDisplayId =
+        rawDisplayId ?? (allowedDisplays.length > 0 ? allowedDisplays[0] : undefined);
       const fps = parseOptionalInt(url.searchParams.get("fps"), "fps", 1, 60) ?? 3;
       const maxWidth =
         parseOptionalInt(url.searchParams.get("max_width"), "max_width", 160, 3840) ??
@@ -657,7 +678,7 @@ export function createAgentServer(
         max_width?: number;
         redact_rects?: import("@danzz/contracts").Rectangle[];
       } = {
-        ...(rawDisplayId ? { display_id: rawDisplayId } : {}),
+        ...(effectiveDisplayId ? { display_id: effectiveDisplayId } : {}),
         format: "jpeg",
         quality,
         max_width: maxWidth
@@ -686,7 +707,7 @@ export function createAgentServer(
         if (msg.includes("max_width") || msg.includes("redact_rects")) {
           if (msg.includes("redact_rects")) redactSupported = false;
           captureOpts = {
-            ...(rawDisplayId ? { display_id: rawDisplayId } : {}),
+            ...(effectiveDisplayId ? { display_id: effectiveDisplayId } : {}),
             format: "jpeg",
             quality,
             ...(!msg.includes("max_width") ? { max_width: maxWidth } : {}),
@@ -945,14 +966,48 @@ export function createAgentServer(
     }
 
     if (method === "GET" && subPath === "/displays") {
-      sendJson(res, 200, { displays: await deps.runtime.getDisplays() });
+      const includeAll = isDesktopUi && url.searchParams.get("all") === "1";
+      const displays = await deps.runtime.getDisplays();
+      const allowedDisplays = includeAll
+        ? []
+        : normalizeAllowedDisplays(deps.store.getSetting("allowed_displays"));
+      sendJson(res, 200, {
+        displays: filterAllowedDisplays(displays, allowedDisplays)
+      });
+      return;
+    }
+
+    if (method === "POST" && subPath === "/system/reset-portal-token") {
+      const dataHome =
+        process.env.XDG_DATA_HOME?.trim() || path.join(os.homedir(), ".local", "share");
+      const tokenFile = path.join(dataHome, "danzz-computer", "portal_token");
+      let removed = false;
+      if (fs.existsSync(tokenFile)) {
+        fs.unlinkSync(tokenFile);
+        removed = true;
+      }
+      sendJson(res, 200, {
+        reset: true,
+        removed,
+        message: removed
+          ? "Saved GNOME ScreenCast/RemoteDesktop restore token cleared. Quit and reopen Vanta to re-select monitors in the GNOME share prompt."
+          : "No saved GNOME portal token was found."
+      });
       return;
     }
 
     if (method === "GET" && subPath === "/windows") {
       const blockedApps = normalizeBlockedApps(deps.store.getSetting("blocked_apps"));
+      const allowedDisplays = normalizeAllowedDisplays(
+        deps.store.getSetting("allowed_displays")
+      );
       const windows = await deps.runtime.getWindows();
-      sendJson(res, 200, { windows: filterVisibleWindows(windows, blockedApps) });
+      sendJson(res, 200, {
+        windows: filterWindowsByAllowedDisplays(
+          filterVisibleWindows(windows, blockedApps),
+          allowedDisplays
+        )
+      });
       return;
     }
 

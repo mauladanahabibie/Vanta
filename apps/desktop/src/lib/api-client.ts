@@ -101,6 +101,7 @@ export interface SafeSettingsPayload {
   mcp_scopes?: string[];
   external_agent_mode?: "auto" | "approve";
   blocked_apps?: string[];
+  allowed_displays?: string[];
   has_api_key: boolean;
 }
 
@@ -113,6 +114,7 @@ export interface UpdateSettingsPayload {
   mcp_scopes?: Array<"observe" | "interact" | "execute">;
   external_agent_mode?: "auto" | "approve";
   blocked_apps?: string[];
+  allowed_displays?: string[];
   api_key?: string | null;
 }
 
@@ -409,8 +411,12 @@ export class AgentApiClient {
     return this.request("/system/capabilities", { method: "GET" });
   }
 
-  getDisplays(): Promise<{ displays: DisplayInfo[] }> {
-    return this.request("/displays", { method: "GET" });
+  getDisplays(includeAll = false): Promise<{ displays: DisplayInfo[] }> {
+    return this.request(`/displays${includeAll ? "?all=1" : ""}`, { method: "GET" });
+  }
+
+  resetPortalToken(): Promise<{ reset: boolean; removed: boolean; message: string }> {
+    return this.request("/system/reset-portal-token", { method: "POST", body: "{}" });
   }
 
   getWindows(): Promise<{ windows: WindowInfo[] }> {

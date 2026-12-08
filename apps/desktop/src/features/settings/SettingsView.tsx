@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import type { ApprovalMode } from "@danzz/contracts";
+import type { ApprovalMode, DisplayInfo } from "@danzz/contracts";
 import {
   IconCheck,
   IconMoon,
+  IconRefresh,
   IconSave,
   IconShield,
   IconSun,
@@ -42,6 +43,10 @@ export function SettingsView({
   const [blockedAppInput, setBlockedAppInput] = useState("");
   const [savingBlockedApps, setSavingBlockedApps] = useState(false);
   const [runningApps, setRunningApps] = useState<string[]>([]);
+  const [allDisplays, setAllDisplays] = useState<DisplayInfo[]>([]);
+  const [allowedDisplays, setAllowedDisplays] = useState<string[]>([]);
+  const [savingDisplays, setSavingDisplays] = useState(false);
+  const [resettingPortal, setResettingPortal] = useState(false);
 
   const [gatewayUrl, setGatewayUrl] = useState(client.getServerUrl());
   const [gatewayToken, setGatewayToken] = useState(client.getToken());
@@ -52,6 +57,7 @@ export function SettingsView({
     try {
       const data = await client.getSettings();
       setBlockedApps(Array.isArray(data.blocked_apps) ? data.blocked_apps : []);
+      setAllowedDisplays(Array.isArray(data.allowed_displays) ? data.allowed_displays : []);
       if (data.approval_mode) {
         const mode = data.approval_mode as ApprovalMode | "always_ask";
         setApprovalMode(mode);
@@ -69,6 +75,14 @@ export function SettingsView({
 
   useEffect(() => {
     void loadSettings();
+    void client
+      .getDisplays(true)
+      .then((res) => {
+        setAllDisplays(Array.isArray(res.displays) ? res.displays : []);
+      })
+      .catch(() => {
+        // Display picker is best-effort.
+      });
     void client
       .getWindows()
       .then((res) => {
@@ -142,6 +156,69 @@ export function SettingsView({
   function handleRemoveBlockedApp(appName: string) {
     const next = blockedApps.filter((item) => item !== appName);
     void persistBlockedApps(next, `Removed '${appName}' from excluded apps.`);
+  }
+
+  async function persistAllowedDisplays(nextList: string[], toastMsg: string) {
+    setSavingDisplays(true);
+    try {
+      const updated = await client.updateSettings({ allowed_displays: nextList });
+      setAllowedDisplays(
+        Array.isArray(updated.allowed_displays) ? updated.allowed_displays : nextList
+      );
+      onNotify?.(toastMsg, "ok");
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        onAuthRequired();
+      }
+      onNotify?.(
+        err instanceof Error ? err.message : "Failed to update allowed displays.",
+        "err"
+      );
+    } finally {
+      setSavingDisplays(false);
+    }
+  }
+
+  function handleToggleDisplay(displayId: string) {
+    const allIds = allDisplays.map((d) => d.id);
+    const currentEffective = allowedDisplays.length === 0 ? allIds : allowedDisplays;
+    const isCurrentlyAllowed = currentEffective.includes(displayId);
+    let next: string[];
+    if (isCurrentlyAllowed) {
+      next = currentEffective.filter((id) => id !== displayId);
+      if (next.length === 0) {
+        onNotify?.("Keep at least 1 monitor allowed for AI access.", "warn");
+        return;
+      }
+    } else {
+      next = [...currentEffective, displayId];
+      if (allIds.length > 0 && allIds.every((id) => next.includes(id))) {
+        next = [];
+      }
+    }
+    const label =
+      next.length === 0
+        ? "All monitors allowed for AI agents."
+        : `AI access restricted to: ${next.join(", ")}`;
+    void persistAllowedDisplays(next, label);
+  }
+
+  async function handleResetPortalToken() {
+    setResettingPortal(true);
+    try {
+      const res = await client.resetPortalToken();
+      onNotify?.(res.message, res.removed ? "ok" : "warn");
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        onAuthRequired();
+      }
+      onNotify?.(
+        err instanceof Error ? err.message : "Failed to reset GNOME share token.",
+        "err"
+      );
+    } finally {
+      setResettingPortal(false);
+    }
   }
 
   function handleSaveGateway(event: FormEvent) {
@@ -298,6 +375,70 @@ export function SettingsView({
         </div>
 
         <div className="stack-md">
+          <div className="panel stack-sm">
+            <div className="panel-header" style={{ marginBottom: 0 }}>
+              <h2 className="panel-title">Display Access (Allowed Monitors)</h2>
+              <span className={`badge ${allowedDisplays.length > 0 ? "badge-warn" : "badge-ok"}`}>
+                {allowedDisplays.length > 0
+                  ? `${allowedDisplays.length} allowed`
+                  : "All monitors"}
+              </span>
+            </div>
+            <p className="muted-note">
+              Pick which monitors AI agents can see or click. Hidden monitors are blocked across screenshots, live stream, clicks, and window lists (even in YOLO mode).
+            </p>
+            {allDisplays.length > 0 ? (
+              <div className="row-wrap">
+                {allDisplays.map((d) => {
+                  const isAllowed =
+                    allowedDisplays.length === 0 || allowedDisplays.includes(d.id);
+                  return (
+                    <button
+                      key={d.id}
+                      type="button"
+                      className={`btn ${isAllowed ? "btn-primary" : "btn-quiet"}`}
+                      disabled={savingDisplays}
+                      onClick={() => handleToggleDisplay(d.id)}
+                    >
+                      {isAllowed ? <IconCheck /> : <IconX />}
+                      <span className="mono">
+                        {d.id} ({d.bounds.width}x{d.bounds.height}
+                        {d.primary ? ", primary" : ""})
+                      </span>
+                    </button>
+                  );
+                })}
+                {allowedDisplays.length > 0 ? (
+                  <button
+                    type="button"
+                    className="btn btn-quiet"
+                    disabled={savingDisplays}
+                    onClick={() =>
+                      void persistAllowedDisplays([], "All monitors allowed for AI agents.")
+                    }
+                  >
+                    <span>Allow All</span>
+                  </button>
+                ) : null}
+              </div>
+            ) : (
+              <p className="muted-note">No displays reported by runtime yet.</p>
+            )}
+            <div className="row-wrap">
+              <button
+                type="button"
+                className="btn btn-quiet"
+                disabled={resettingPortal}
+                onClick={() => void handleResetPortalToken()}
+              >
+                <IconRefresh />
+                <span>
+                  {resettingPortal ? "Resetting..." : "Reset GNOME Share Prompt"}
+                </span>
+              </button>
+            </div>
+          </div>
+
           <div className="panel stack-sm">
             <div className="panel-header" style={{ marginBottom: 0 }}>
               <h2 className="panel-title">Privacy &amp; Excluded Apps</h2>

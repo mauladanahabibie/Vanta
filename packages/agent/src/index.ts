@@ -26,11 +26,16 @@ export {
 } from "./store/secret-store.js";
 export {
   filterAccessibilityNodes,
+  filterAllowedDisplays,
   filterVisibleWindows,
+  filterWindowsByAllowedDisplays,
   getBlockedWindowRects,
   isCommandBlocked,
+  isDisplayAllowed,
   isPointInBlockedWindow,
+  isPointInDisallowedDisplay,
   isWindowBlocked,
+  normalizeAllowedDisplays,
   normalizeBlockedApps
 } from "./policy/privacy-guard.js";
 export {

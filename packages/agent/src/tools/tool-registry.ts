@@ -28,11 +28,16 @@ import {
 } from "../policy/policy-engine.js";
 import {
   filterAccessibilityNodes,
+  filterAllowedDisplays,
   filterVisibleWindows,
+  filterWindowsByAllowedDisplays,
   getBlockedWindowRects,
   isCommandBlocked,
+  isDisplayAllowed,
   isPointInBlockedWindow,
+  isPointInDisallowedDisplay,
   isWindowBlocked,
+  normalizeAllowedDisplays,
   normalizeBlockedApps
 } from "../policy/privacy-guard.js";
 import type { SqliteStore } from "../store/sqlite-store.js";
@@ -293,8 +298,19 @@ export class ToolRegistry {
     }
 
     const blockedApps = normalizeBlockedApps(this.store.getSetting("blocked_apps"));
-    if (blockedApps.length > 0) {
-      const privacyDenial = await this.checkPrivacyBlock(toolName, args, blockedApps);
+    const allowedDisplays = normalizeAllowedDisplays(
+      this.store.getSetting("allowed_displays")
+    );
+    if (blockedApps.length > 0 || allowedDisplays.length > 0) {
+      const displayDenial =
+        allowedDisplays.length > 0
+          ? await this.checkDisplayAccessBlock(toolName, args, allowedDisplays)
+          : null;
+      const privacyDenial =
+        displayDenial ??
+        (blockedApps.length > 0
+          ? await this.checkPrivacyBlock(toolName, args, blockedApps)
+          : null);
       if (privacyDenial) {
         const durationMs = Math.round(performance.now() - startedAt);
         const riskTier = this.policy.getRiskTier(toolName) ?? "interact";
@@ -447,8 +463,14 @@ export class ToolRegistry {
           redactRects = rects;
         }
       }
+      const allowedDisplays = normalizeAllowedDisplays(
+        this.store.getSetting("allowed_displays")
+      );
+      const requestedDisplayId = args.display_id as string | undefined;
+      const effectiveDisplayId =
+        requestedDisplayId ?? (allowedDisplays.length > 0 ? allowedDisplays[0] : undefined);
       const captureOpts = {
-        display_id: args.display_id as string | undefined,
+        display_id: effectiveDisplayId,
         window_id: args.window_id as string | undefined,
         include_cursor: args.include_cursor as boolean | undefined,
         format: args.format as "png" | "jpeg" | undefined,
@@ -489,11 +511,23 @@ export class ToolRegistry {
       };
     });
 
-    this.handlers.set("screen.list_displays", () => this.runtime.getDisplays());
+    this.handlers.set("screen.list_displays", async () => {
+      const allowedDisplays = normalizeAllowedDisplays(
+        this.store.getSetting("allowed_displays")
+      );
+      const displays = await this.runtime.getDisplays();
+      return filterAllowedDisplays(displays, allowedDisplays);
+    });
     this.handlers.set("window.list", async () => {
       const blockedApps = normalizeBlockedApps(this.store.getSetting("blocked_apps"));
+      const allowedDisplays = normalizeAllowedDisplays(
+        this.store.getSetting("allowed_displays")
+      );
       const windows = await this.runtime.getWindows();
-      return filterVisibleWindows(windows, blockedApps);
+      return filterWindowsByAllowedDisplays(
+        filterVisibleWindows(windows, blockedApps),
+        allowedDisplays
+      );
     });
 
     this.handlers.set("window.focus", async (args) => {
@@ -692,6 +726,54 @@ export class ToolRegistry {
         timeout_ms: args.timeout_ms as number | undefined
       })
     );
+  }
+
+  private async checkDisplayAccessBlock(
+    toolName: string,
+    args: Record<string, unknown>,
+    allowedDisplays: string[]
+  ): Promise<string | null> {
+    if (allowedDisplays.length === 0) return null;
+    const explicitDisplay =
+      typeof args.display_id === "string" && args.display_id.trim().length > 0
+        ? args.display_id.trim()
+        : undefined;
+    if (explicitDisplay && !isDisplayAllowed(explicitDisplay, allowedDisplays)) {
+      return `Display '${explicitDisplay}' is excluded by operator Display Access policy`;
+    }
+
+    if (
+      toolName !== "computer.click" &&
+      toolName !== "computer.move_mouse" &&
+      toolName !== "computer.scroll" &&
+      toolName !== "computer.drag"
+    ) {
+      return null;
+    }
+    if (explicitDisplay) {
+      return null;
+    }
+
+    const displays = await this.runtime.getDisplays().catch(() => []);
+    if (displays.length === 0) return null;
+
+    const points: Array<[number, number]> = [];
+    if (typeof args.x === "number" && typeof args.y === "number") {
+      points.push([args.x, args.y]);
+    }
+    if (typeof args.start_x === "number" && typeof args.start_y === "number") {
+      points.push([args.start_x, args.start_y]);
+    }
+    if (typeof args.end_x === "number" && typeof args.end_y === "number") {
+      points.push([args.end_x, args.end_y]);
+    }
+    for (const [px, py] of points) {
+      const blockedDisplay = isPointInDisallowedDisplay(px, py, displays, allowedDisplays);
+      if (blockedDisplay) {
+        return `Pointer action at (${px}, ${py}) targets excluded display '${blockedDisplay}'`;
+      }
+    }
+    return null;
   }
 
   private async checkPrivacyBlock(

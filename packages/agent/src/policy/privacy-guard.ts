@@ -1,4 +1,9 @@
-import type { AccessibilityNode, Rectangle, WindowInfo } from "@danzz/contracts";
+import type {
+  AccessibilityNode,
+  DisplayInfo,
+  Rectangle,
+  WindowInfo
+} from "@danzz/contracts";
 
 export function normalizeBlockedApps(raw: unknown): string[] {
   if (!Array.isArray(raw)) {
@@ -90,4 +95,64 @@ export function filterAccessibilityNodes(
     const name = (node.name ?? "").toLowerCase();
     return !blockedApps.some((pattern) => name.includes(pattern));
   });
+}
+
+export function normalizeAllowedDisplays(raw: unknown): string[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string") continue;
+    const cleaned = item.trim();
+    if (!cleaned || seen.has(cleaned)) continue;
+    seen.add(cleaned);
+    out.push(cleaned);
+  }
+  return out;
+}
+
+export function filterAllowedDisplays(
+  displays: DisplayInfo[],
+  allowedIds: string[]
+): DisplayInfo[] {
+  if (allowedIds.length === 0) return displays;
+  const allowSet = new Set(allowedIds);
+  return displays.filter((d) => allowSet.has(d.id));
+}
+
+export function isDisplayAllowed(
+  displayId: string | undefined,
+  allowedIds: string[]
+): boolean {
+  if (allowedIds.length === 0 || !displayId) return true;
+  return allowedIds.includes(displayId);
+}
+
+export function isPointInDisallowedDisplay(
+  x: number,
+  y: number,
+  displays: DisplayInfo[],
+  allowedIds: string[]
+): string | null {
+  if (allowedIds.length === 0) return null;
+  const allowSet = new Set(allowedIds);
+  for (const d of displays) {
+    const { x: dx, y: dy, width, height } = d.bounds;
+    if (width <= 0 || height <= 0) continue;
+    if (x >= dx && x < dx + width && y >= dy && y < dy + height) {
+      return allowSet.has(d.id) ? null : d.id;
+    }
+  }
+  return null;
+}
+
+export function filterWindowsByAllowedDisplays(
+  windows: WindowInfo[],
+  allowedIds: string[]
+): WindowInfo[] {
+  if (allowedIds.length === 0) return windows;
+  const allowSet = new Set(allowedIds);
+  return windows.filter((w) => !w.display_id || allowSet.has(w.display_id));
 }
