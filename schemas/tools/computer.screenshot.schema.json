@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "computer.screenshot",
+  "type": "object",
+  "properties": {
+    "display_id": {
+      "type": "string"
+    },
+    "window_id": {
+      "type": "string"
+    },
+    "include_cursor": {
+      "type": "boolean",
+      "default": true
+    },
+    "format": {
+      "type": "string",
+      "enum": [
+        "png",
+        "jpeg"
+      ],
+      "default": "jpeg"
+    },
+    "quality": {
+      "type": "integer",
+      "minimum": 30,
+      "maximum": 100,
+      "default": 80
+    }
+  },
+  "additionalProperties": false
+}

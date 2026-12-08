@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "events.ws_event",
+  "type": "object",
+  "required": [
+    "event",
+    "timestamp",
+    "data"
+  ],
+  "properties": {
+    "event": {
+      "type": "string",
+      "enum": [
+        "task.created",
+        "task.started",
+        "task.completed",
+        "task.failed",
+        "task.cancelled",
+        "agent.thinking",
+        "agent.tool_call",
+        "agent.tool_result",
+        "desktop.screenshot",
+        "desktop.window_changed",
+        "approval.required",
+        "approval.resolved",
+        "runtime.connected",
+        "runtime.disconnected",
+        "external_agent.connected",
+        "external_agent.approval_required",
+        "external_agent.resolved"
+      ]
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "data": {
+      "type": "object"
+    }
+  },
+  "additionalProperties": false
+}

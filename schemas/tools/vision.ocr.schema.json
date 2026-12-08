@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "vision.ocr",
+  "type": "object",
+  "required": [
+    "screenshot_id"
+  ],
+  "properties": {
+    "screenshot_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "language": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "default": [
+        "eng"
+      ]
+    }
+  },
+  "additionalProperties": false
+}

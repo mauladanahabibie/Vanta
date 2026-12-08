@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "computer.drag",
+  "type": "object",
+  "required": [
+    "start_x",
+    "start_y",
+    "end_x",
+    "end_y"
+  ],
+  "properties": {
+    "start_x": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "start_y": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "end_x": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "end_y": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "button": {
+      "type": "string",
+      "enum": [
+        "left",
+        "right",
+        "middle"
+      ],
+      "default": "left"
+    },
+    "duration_ms": {
+      "type": "integer",
+      "minimum": 50,
+      "maximum": 5000,
+      "default": 250
+    },
+    "display_id": {
+      "type": "string"
+    }
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+if [[ -d "${HOME:-}/.local/bin" ]]; then
+  export PATH="${HOME}/.local/bin:${PATH}"
+fi
+
+DESKTOP_BIN=""
+for candidate in \
+  "${ROOT_DIR}/apps/desktop/src-tauri/target/release/danzz-desktop" \
+  "${ROOT_DIR}/apps/desktop/src-tauri/target/debug/danzz-desktop"; do
+  if [[ -x "${candidate}" ]]; then
+    DESKTOP_BIN="${candidate}"
+    break
+  fi
+done
+
+if [[ -z "${DESKTOP_BIN}" ]]; then
+  echo "Error: binary desktop Danzz Computer belum dibangun." >&2
+  echo "Jalankan: pnpm --filter @danzz/desktop tauri build --debug --no-bundle" >&2
+  exit 1
+fi
+
+RUNTIME_BIN=""
+for candidate in \
+  "${ROOT_DIR}/runtimes/linux/target/release/danzz-runtime-linux" \
+  "${ROOT_DIR}/runtimes/linux/target/debug/danzz-runtime-linux"; do
+  if [[ -x "${candidate}" ]]; then
+    RUNTIME_BIN="${candidate}"
+    break
+  fi
+done
+
+if [[ -z "${RUNTIME_BIN}" ]]; then
+  echo "Error: binary runtime Linux belum dibangun." >&2
+  echo "Jalankan: cargo build --manifest-path runtimes/linux/Cargo.toml" >&2
+  exit 1
+fi
+
+SERVER_BIN="${ROOT_DIR}/apps/agent-server/dist/index.js"
+if [[ ! -f "${SERVER_BIN}" ]]; then
+  echo "Error: build agent-server belum tersedia (${SERVER_BIN})." >&2
+  echo "Jalankan: pnpm -r build" >&2
+  exit 1
+fi
+
+NODE_BIN="${DANZZ_NODE_BIN:-}"
+if [[ -z "${NODE_BIN}" ]]; then
+  if command -v node >/dev/null 2>&1; then
+    NODE_BIN="$(command -v node)"
+  elif [[ -x "${HOME:-}/.local/bin/node" ]]; then
+    NODE_BIN="${HOME}/.local/bin/node"
+  fi
+fi
+
+if [[ -z "${NODE_BIN}" || ! -x "${NODE_BIN}" ]]; then
+  echo "Error: Node.js (>= 22) tidak ditemukan di PATH atau ~/.local/bin/node." >&2
+  exit 1
+fi
+
+export DANZZ_RUNTIME_BIN="${RUNTIME_BIN}"
+export DANZZ_SERVER_BIN="${SERVER_BIN}"
+export DANZZ_NODE_BIN="${NODE_BIN}"
+
+exec "${DESKTOP_BIN}" "$@"

@@ -1,0 +1,98 @@
+# Vanta
+
+Vanta is a local-first desktop automation gateway and operator workbench for AI agents. It connects a native Linux desktop runtime (GNOME Wayland via XDG Portals, PipeWire, AT-SPI2, and XWayland) with an OpenAI-compatible + CLI-backed autonomous agent runner, a local REST/WebSocket/MJPEG API, an MCP STDIO server, and a Tauri 2 + React desktop UI.
+
+## What Vanta Does
+
+- **Observe the desktop safely**: Full-resolution verification screenshots (`POST /api/v1/screenshots`), live MJPEG desktop streaming up to 60 FPS (`GET /api/v1/stream`), AT-SPI2 accessibility tree inspection, and Tesseract OCR.
+- **Control desktop input with policy enforcement**: Pointer click/move/scroll/drag (with automatic display-local coordinate translation when `display_id` is passed), keyboard typing, key chords, app launch, and shell execution.
+- **Keep the human in control**:
+  - Separate approval policies for **Autonomous Tasks** (`POST /tasks`) and **Direct External Actions** (`POST /actions`), including optional YOLO mode per surface.
+  - SHA-256 argument-bound approvals with 5-minute TTL, desktop notifications (`notify-send`), and a one-click **Emergency Stop All Tasks** action in the system tray.
+  - **Privacy & Excluded Apps**: Block AI agents from seeing, listing, clicking, typing into, or launching selected apps (masked solid black in screenshots and live streams, enforced even in YOLO mode).
+- **Connect any LLM or external agent**:
+  - Dedicated **LLM** tab with auto-detection and 1-click connect for local OpenAI-compatible providers (`OpenCode`, `Hermes`, `OMP`, `Ollama`, `LM Studio`, `LiteLLM`, `VansRouter`) and direct CLI bridge support (`OpenCode-Hop`).
+  - Dedicated **Connect** tab with Tailscale Private HTTPS Proxy helpers, live-generated external agent API prompts, and MCP STDIO configuration.
+
+## Architecture
+
+- `runtimes/linux/`: Rust workspace (`danzz-runtime-proto` and `danzz-runtime-linux`). Interactive session daemon for GNOME Wayland `ScreenCast` + `RemoteDesktop` portals (`ashpd`), PipeWire frame capture with JPEG downscaling and pixel redaction, AT-SPI2 + XWayland (`wmctrl`) window listing, and Unix Domain Socket RPC (`0600`, `SO_PEERCRED` peer UID verification).
+- `schemas/`: JSON Schema Draft 2020-12 definitions for all 18 desktop tools, capabilities, and WebSocket event envelopes.
+- `packages/contracts`: Shared TypeScript contracts and `Ajv2020` schema validation.
+- `packages/runtime-client`: `UdsDesktopRuntime` (with RPC ping heartbeat and auto-recovery watchdog) and `FakeDesktopRuntime`.
+- `packages/vision`: `EphemeralScreenshotStore` (in-memory ring buffer, never written to disk by default), `TesseractOcrEngine`, and untrusted observation wrapping.
+- `packages/agent`: `SqliteStore` (`node:sqlite`), `LibsecretStore` (OS Secret Service via `secret-tool`), `PolicyEngine`, `PrivacyGuard`, `ToolRegistry`, `OpenAICompatProvider`, `OpenCodeHopProvider`, `EventBus`, and `AgentRunner`.
+- `apps/agent-server`: Local HTTP/WS/MJPEG gateway (`127.0.0.1:17890` by default) with per-install `0600` bearer token authentication, RPC health probe (`/api/v1/health/rpc`), and emergency stop (`/api/v1/emergency-stop`).
+- `apps/mcp-server`: MCP STDIO server sharing the same `ToolRegistry` and `PolicyEngine`.
+- `apps/desktop`: Tauri 2 + React operator workbench with single-instance UDS lock, system tray, live observation preview with pointer overlay, Activity/Audit export (JSON/CSV), Connect, LLM, and Settings views.
+
+## Security & Privacy Model
+
+- Local gateway binds to `127.0.0.1:17890` by default and requires a `0600` bearer token (`~/.local/share/danzz-computer/auth.token`).
+- LLM API keys are stored in the OS Secret Service (`libsecret` / `secret-tool`) and are never written to SQLite, logs, or returned over HTTP.
+- Screenshots stay ephemeral in RAM by default.
+- Desktop observations (screenshots, OCR text, AT-SPI labels, clipboard) are treated as untrusted data and cannot override policy or escalate privileges.
+- Wayland portal consent is never bypassed; unsupported capabilities return explicit `CAPABILITY_UNAVAILABLE`.
+
+## System Requirements (Linux / GNOME Wayland)
+
+- Node.js `>= 22` (for built-in `node:sqlite`) and `pnpm` `9+`
+- Rust (`rustc` and `cargo`) and `clang`
+- PipeWire, `xdg-desktop-portal-gnome`, `at-spi2-core`, `libsecret` (`secret-tool`), and optional `wmctrl` for XWayland window listing
+- Fedora development libraries for Tauri 2 and Tesseract OCR:
+
+```bash
+sudo dnf install -y \
+  webkit2gtk4.1-devel \
+  javascriptcoregtk4.1-devel \
+  librsvg2-devel \
+  libayatana-appindicator-gtk3-devel \
+  tesseract \
+  tesseract-devel
+```
+
+## Quickstart
+
+```bash
+# 1. Install workspace dependencies
+pnpm install
+
+# 2. Build TypeScript packages and apps
+pnpm -r build
+
+# 3. Build native Linux runtime (Rust)
+cargo build --manifest-path runtimes/linux/Cargo.toml
+
+# 4. Build desktop app (Tauri 2)
+pnpm --filter @danzz/desktop tauri build --debug --no-bundle
+
+# 5. Launch Vanta (auto-spawns runtime + gateway)
+./danzz-computer
+# or install a GNOME desktop entry:
+pnpm run install:launcher
+```
+
+## Verification & Tests
+
+```bash
+pnpm run lint:design
+pnpm -r typecheck
+pnpm -r test
+cargo test --manifest-path runtimes/linux/Cargo.toml
+cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
+```
+
+## API & MCP Quick Reference
+
+All `/api/v1/*` endpoints (except `GET /health`) require `Authorization: Bearer <TOKEN>`.
+
+- `GET /api/v1/health/rpc` - Live runtime RPC ping and latency (`healthy`, `hung`, `disconnected`)
+- `GET /api/v1/displays` and `GET /api/v1/windows` - Active monitors and visible windows
+- `GET /api/v1/stream?display_id=<id>&fps=5&max_width=1280&quality=70` - Live MJPEG stream (`1-60` FPS)
+- `POST /api/v1/screenshots` - Full-resolution verification capture with `display_origin`
+- `POST /api/v1/actions` - Direct tool execution (`computer.click`, `computer.type_text`, `accessibility.get_tree`, etc.)
+- `POST /api/v1/tasks` - Autonomous multi-step task execution
+- `POST /api/v1/emergency-stop` - Immediately cancel all active tasks
+- `GET /api/v1/tools` - Live JSON Schemas for all registered tools
+
+For MCP clients, see [examples/mcp-config.json](examples/mcp-config.json).

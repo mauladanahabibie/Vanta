@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "accessibility.get_tree",
+  "type": "object",
+  "properties": {
+    "window_id": {
+      "type": "string"
+    },
+    "max_depth": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 20,
+      "default": 8
+    }
+  },
+  "additionalProperties": false
+}

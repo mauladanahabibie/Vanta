@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "danzz-computer": {
+      "command": "danzz-computer-mcp",
+      "args": [
+        "--transport",
+        "stdio"
+      ]
+    }
+  }
+}

@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "runtime.capabilities",
+  "type": "object",
+  "required": [
+    "platform",
+    "session_type",
+    "desktop",
+    "capabilities"
+  ],
+  "properties": {
+    "platform": {
+      "type": "string",
+      "enum": [
+        "linux",
+        "windows",
+        "macos"
+      ]
+    },
+    "session_type": {
+      "type": "string",
+      "enum": [
+        "wayland",
+        "x11",
+        "win32",
+        "cocoa",
+        "unknown"
+      ]
+    },
+    "desktop": {
+      "type": "string"
+    },
+    "capabilities": {
+      "type": "object",
+      "required": [
+        "screen_capture",
+        "mouse_input",
+        "keyboard_input",
+        "accessibility",
+        "window_management",
+        "multi_monitor",
+        "drag_and_drop"
+      ],
+      "properties": {
+        "screen_capture": {
+          "type": "boolean"
+        },
+        "mouse_input": {
+          "type": "boolean"
+        },
+        "keyboard_input": {
+          "type": "boolean"
+        },
+        "accessibility": {
+          "type": "boolean"
+        },
+        "window_management": {
+          "type": "boolean"
+        },
+        "multi_monitor": {
+          "type": "boolean"
+        },
+        "drag_and_drop": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

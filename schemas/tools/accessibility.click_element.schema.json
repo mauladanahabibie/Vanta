@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "accessibility.click_element",
+  "type": "object",
+  "required": [
+    "element_id",
+    "action"
+  ],
+  "properties": {
+    "element_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "action": {
+      "type": "string",
+      "enum": [
+        "invoke",
+        "select",
+        "toggle"
+      ]
+    }
+  },
+  "additionalProperties": false
+}

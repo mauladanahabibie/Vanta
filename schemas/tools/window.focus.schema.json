@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "window.focus",
+  "type": "object",
+  "required": [
+    "window_id"
+  ],
+  "properties": {
+    "window_id": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "additionalProperties": false
+}

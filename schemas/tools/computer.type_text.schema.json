@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "computer.type_text",
+  "type": "object",
+  "required": [
+    "text"
+  ],
+  "properties": {
+    "text": {
+      "type": "string",
+      "maxLength": 10000
+    },
+    "sensitive": {
+      "type": "boolean",
+      "default": false
+    }
+  },
+  "additionalProperties": false
+}

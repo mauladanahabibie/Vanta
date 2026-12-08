@@ -1,0 +1,15 @@
+node_modules/
+target/
+dist/
+.turbo/
+coverage/
+*.db
+*.db-shm
+*.db-wal
+auth.token
+portal_token
+*.log
+.superpowers/
+.DS_Store
+danzz-computer-spec/
+apps/desktop/src-tauri/gen/
