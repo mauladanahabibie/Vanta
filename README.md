@@ -96,3 +96,7 @@ All `/api/v1/*` endpoints (except `GET /health`) require `Authorization: Bearer 
 - `GET /api/v1/tools` - Live JSON Schemas for all registered tools
 
 For MCP clients, see [examples/mcp-config.json](examples/mcp-config.json).
+
+## License
+
+MIT. See [LICENSE](LICENSE) for details.
