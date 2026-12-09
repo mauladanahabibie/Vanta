@@ -263,6 +263,10 @@ export class VirtualDesktopRuntime implements DesktopRuntime {
       if (detectedDisplay && afterAuth[0]) {
         this.display = detectedDisplay;
         this.xauthority = afterAuth[0];
+        // Prime Xwayland's lazy libei pointer handshake so the first real click isn't dropped.
+        await execFileText("xdotool", ["mousemove", "1", "1"], this.getIsolatedEnv(), 2_000).catch(
+          () => {}
+        );
         return;
       }
       await new Promise((r) => setTimeout(r, 100));
@@ -413,37 +417,115 @@ export class VirtualDesktopRuntime implements DesktopRuntime {
     }
   }
 
+  private async getActiveWindowNumericId(): Promise<number | null> {
+    try {
+      const out = await execFileText("xdotool", ["getactivewindow"], this.getIsolatedEnv(), 2_000);
+      const parsed = Number.parseInt(out.trim(), 10);
+      return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async getTrueWindowBounds(
+    rawId: string,
+    fallback: { x: number; y: number; width: number; height: number }
+  ): Promise<{ x: number; y: number; width: number; height: number }> {
+    try {
+      // wmctrl -l -G double-counts CSD/frame offsets under Mutter; xdotool returns true screen coords.
+      const out = await execFileText(
+        "xdotool",
+        ["getwindowgeometry", "--shell", rawId],
+        this.getIsolatedEnv(),
+        2_500
+      );
+      const xm = /^X=(-?\d+)/m.exec(out);
+      const ym = /^Y=(-?\d+)/m.exec(out);
+      const wm = /^WIDTH=(\d+)/m.exec(out);
+      const hm = /^HEIGHT=(\d+)/m.exec(out);
+      if (xm && ym && wm && hm) {
+        return {
+          x: Number(xm[1]),
+          y: Number(ym[1]),
+          width: Number(wm[1]),
+          height: Number(hm[1])
+        };
+      }
+    } catch {
+      // Fall back to wmctrl bounds if the window vanished mid-query.
+    }
+    return fallback;
+  }
+
+  private async movePointer(x: number, y: number): Promise<void> {
+    const env = this.getIsolatedEnv();
+    const tx = Math.round(x);
+    const ty = Math.round(y);
+    await execFileText("xdotool", ["mousemove", String(tx), String(ty)], env, 4_000);
+
+    // Xwayland lazily initializes libei on the first XTest motion and can drop it; retry once if needed.
+    try {
+      const loc = await execFileText("xdotool", ["getmouselocation", "--shell"], env, 2_000);
+      const cx = Number(/^X=(-?\d+)/m.exec(loc)?.[1]);
+      const cy = Number(/^Y=(-?\d+)/m.exec(loc)?.[1]);
+      if (!Number.isFinite(cx) || !Number.isFinite(cy) || Math.abs(cx - tx) > 2 || Math.abs(cy - ty) > 2) {
+        await new Promise((r) => setTimeout(r, 80));
+        await execFileText("xdotool", ["mousemove", String(tx), String(ty)], env, 4_000);
+      }
+    } catch {
+      // Best-effort pointer confirmation.
+    }
+  }
+
   async getWindows(): Promise<WindowInfo[]> {
     if (!this.getStatus().running) {
       await this.start();
     }
     try {
-      const out = await execFileText("wmctrl", ["-l", "-G", "-p", "-x"], this.getIsolatedEnv(), 4_000);
-      const windows: WindowInfo[] = [];
+      const env = this.getIsolatedEnv();
+      const [out, activeNum] = await Promise.all([
+        execFileText("wmctrl", ["-l", "-G", "-p", "-x"], env, 4_000),
+        this.getActiveWindowNumericId()
+      ]);
+      const parsedRows: Array<{
+        winId: string;
+        pid?: number;
+        fallbackBounds: { x: number; y: number; width: number; height: number };
+        appName: string;
+        title: string;
+      }> = [];
       for (const line of out.split(/\r?\n/)) {
         const parts = line.trim().split(/\s+/);
         if (parts.length < 9) continue;
         const winId = parts[0]!;
         const pid = Number(parts[2]) || undefined;
-        const x = Number(parts[3]) || 0;
-        const y = Number(parts[4]) || 0;
-        const width = Number(parts[5]) || 0;
-        const height = Number(parts[6]) || 0;
+        const fallbackBounds = {
+          x: Number(parts[3]) || 0,
+          y: Number(parts[4]) || 0,
+          width: Number(parts[5]) || 0,
+          height: Number(parts[6]) || 0
+        };
         const wmClass = parts[7]!;
         const title = parts.slice(9).join(" ");
         const appName = wmClass.split(".")[0] || wmClass;
-        windows.push({
-          id: `x11:${winId}`,
-          title,
-          app_name: appName,
-          bounds: { x, y, width, height },
-          focused: false,
-          minimized: false,
-          pid,
-          display_id: "virtual-0"
-        });
+        parsedRows.push({ winId, pid, fallbackBounds, appName, title });
       }
-      return windows;
+      return await Promise.all(
+        parsedRows.map(async (row) => {
+          const bounds = await this.getTrueWindowBounds(row.winId, row.fallbackBounds);
+          const winNum = Number.parseInt(row.winId, 16);
+          return {
+            id: `x11:${row.winId}`,
+            title: row.title,
+            app_name: row.appName,
+            bounds,
+            focused: activeNum !== null && Number.isFinite(winNum) && winNum === activeNum,
+            minimized: false,
+            pid: row.pid,
+            display_id: "virtual-0"
+          };
+        })
+      );
     } catch {
       return [];
     }
@@ -451,9 +533,26 @@ export class VirtualDesktopRuntime implements DesktopRuntime {
 
   private async activateWindowById(rawId: string): Promise<void> {
     const env = this.getIsolatedEnv();
+    const targetNum = Number.parseInt(rawId, 16);
+    const alreadyActive = await this.getActiveWindowNumericId();
+    if (alreadyActive !== null && Number.isFinite(targetNum) && alreadyActive === targetNum) {
+      this.lastFocusedWindowId = rawId;
+      return;
+    }
+
     await execFileText("wmctrl", ["-i", "-a", rawId], env, 4_000).catch(() => {});
     await execFileText("xdotool", ["windowfocus", rawId], env, 4_000).catch(() => {});
     this.lastFocusedWindowId = rawId;
+
+    // Wait briefly so Mutter finishes raising/activating before pointer click arrives.
+    const deadline = Date.now() + 180;
+    while (Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 30));
+      const cur = await this.getActiveWindowNumericId();
+      if (cur !== null && Number.isFinite(targetNum) && cur === targetNum) {
+        return;
+      }
+    }
   }
 
   private async ensureWindowFocusAtPoint(x: number, y: number): Promise<void> {
@@ -464,20 +563,23 @@ export class VirtualDesktopRuntime implements DesktopRuntime {
       const { x: wx, y: wy, width, height } = win.bounds;
       if (x >= wx && x < wx + width && y >= wy && y < wy + height) {
         const rawId = win.id.replace(/^x11:/, "");
-        await this.activateWindowById(rawId);
+        if (!win.focused) {
+          await this.activateWindowById(rawId);
+        } else {
+          this.lastFocusedWindowId = rawId;
+        }
         return;
       }
     }
   }
 
   private async ensureAnyWindowFocused(): Promise<void> {
+    const activeNum = await this.getActiveWindowNumericId();
+    if (activeNum !== null) {
+      return;
+    }
     if (this.lastFocusedWindowId) {
-      await execFileText(
-        "xdotool",
-        ["windowfocus", this.lastFocusedWindowId],
-        this.getIsolatedEnv(),
-        3_000
-      ).catch(() => {});
+      await this.activateWindowById(this.lastFocusedWindowId);
       return;
     }
     const windows = await this.getWindows();
@@ -499,19 +601,14 @@ export class VirtualDesktopRuntime implements DesktopRuntime {
 
   async click(options: ClickOptions): Promise<ActionResult> {
     await this.ensureWindowFocusAtPoint(options.x, options.y);
+    await this.movePointer(options.x, options.y);
+    // Allow Mutter/Xwayland to deliver EnterNotify before ButtonPress so widgets activate on click #1.
+    await new Promise((r) => setTimeout(r, 35));
     const btn = mapButton(options.button);
     const repeat = Math.max(1, Math.min(3, options.click_count ?? 1));
     await execFileText(
       "xdotool",
-      [
-        "mousemove",
-        String(Math.round(options.x)),
-        String(Math.round(options.y)),
-        "click",
-        "--repeat",
-        String(repeat),
-        btn
-      ],
+      ["click", "--repeat", String(repeat), btn],
       this.getIsolatedEnv(),
       5_000
     );
@@ -519,12 +616,7 @@ export class VirtualDesktopRuntime implements DesktopRuntime {
   }
 
   async moveMouse(options: MoveMouseOptions): Promise<ActionResult> {
-    await execFileText(
-      "xdotool",
-      ["mousemove", String(Math.round(options.x)), String(Math.round(options.y))],
-      this.getIsolatedEnv(),
-      5_000
-    );
+    await this.movePointer(options.x, options.y);
     return { completed: true, details: { x: options.x, y: options.y, display_id: "virtual-0" } };
   }
 
@@ -556,28 +648,37 @@ export class VirtualDesktopRuntime implements DesktopRuntime {
             ? "6"
             : "7";
     const steps = Math.max(1, Math.min(20, Math.round(Math.abs(options.amount) || 3)));
-    const args: string[] = [];
     if (typeof options.x === "number" && typeof options.y === "number") {
-      args.push("mousemove", String(Math.round(options.x)), String(Math.round(options.y)));
+      await this.ensureWindowFocusAtPoint(options.x, options.y);
+      await this.movePointer(options.x, options.y);
+      await new Promise((r) => setTimeout(r, 25));
     }
-    args.push("click", "--repeat", String(steps), btn);
-    await execFileText("xdotool", args, this.getIsolatedEnv(), 5_000);
+    await execFileText(
+      "xdotool",
+      ["click", "--repeat", String(steps), btn],
+      this.getIsolatedEnv(),
+      5_000
+    );
     return { completed: true };
   }
 
   async drag(options: DragOptions): Promise<ActionResult> {
     const btn = mapButton(options.button);
+    await this.ensureWindowFocusAtPoint(options.start_x, options.start_y);
+    await this.movePointer(options.start_x, options.start_y);
+    await new Promise((r) => setTimeout(r, 30));
     await execFileText(
       "xdotool",
       [
-        "mousemove",
-        String(Math.round(options.start_x)),
-        String(Math.round(options.start_y)),
         "mousedown",
         btn,
+        "sleep",
+        "0.04",
         "mousemove",
         String(Math.round(options.end_x)),
         String(Math.round(options.end_y)),
+        "sleep",
+        "0.04",
         "mouseup",
         btn
       ],
