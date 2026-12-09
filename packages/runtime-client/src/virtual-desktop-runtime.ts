@@ -146,6 +146,7 @@ export class VirtualDesktopRuntime implements DesktopRuntime {
   private xauthority: string | null = null;
   private waylandDisplay: string | null = null;
   private starting: Promise<void> | null = null;
+  private lastFocusedWindowId: string | null = null;
 
   constructor(options: VirtualDesktopOptions = {}) {
     this.width = options.width ?? DEFAULT_WIDTH;
@@ -281,6 +282,7 @@ export class VirtualDesktopRuntime implements DesktopRuntime {
     this.display = null;
     this.xauthority = null;
     this.waylandDisplay = null;
+    this.lastFocusedWindowId = null;
     if (!active) return;
     try {
       active.kill("SIGTERM");
@@ -350,42 +352,65 @@ export class VirtualDesktopRuntime implements DesktopRuntime {
         ? Math.round(options.max_width)
         : null;
 
-    const args = [
-      "-y",
-      "-loglevel",
-      "error",
-      "-f",
-      "x11grab",
-      "-draw_mouse",
-      options.include_cursor === false ? "0" : "1",
-      "-video_size",
-      `${this.width}x${this.height}`,
-      "-i",
-      `${this.display}.0`,
-      "-frames:v",
-      "1"
-    ];
-    if (maxWidth) {
-      args.push("-vf", `scale=${maxWidth}:-2`);
-    }
-    if (format === "jpeg") {
-      const q = Math.max(2, Math.min(31, Math.round(31 - ((options.quality ?? 75) / 100) * 29)));
-      args.push("-f", "image2pipe", "-vcodec", "mjpeg", "-q:v", String(q), "-");
-    } else {
-      args.push("-f", "image2pipe", "-vcodec", "png", "-");
-    }
+    // Rootless Xwayland keeps real backing pixmaps per window while the root window is black.
+    // Capture each visible window via `import -window <wid>` and composite onto the virtual canvas.
+    const windows = await this.getWindows();
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "vanta-vcap-"));
+    try {
+      const layers: Array<{ file: string; x: number; y: number }> = [];
+      for (let i = 0; i < windows.length; i++) {
+        const win = windows[i]!;
+        if (win.bounds.width <= 0 || win.bounds.height <= 0) continue;
+        const rawId = win.id.replace(/^x11:/, "");
+        const layerFile = path.join(tempDir, `w${i}.png`);
+        try {
+          await execFileBuffer("import", ["-window", rawId, layerFile], env, 4_000);
+          if (fs.existsSync(layerFile)) {
+            layers.push({ file: layerFile, x: win.bounds.x, y: win.bounds.y });
+          }
+        } catch {
+          // Skip transient/unmapped windows that closed mid-capture.
+        }
+      }
 
-    const buf = await execFileBuffer("ffmpeg", args, env, 10_000);
-    const outW = maxWidth ?? this.width;
-    const outH = maxWidth ? Math.round((this.height * maxWidth) / this.width) : this.height;
-    return {
-      screenshot_id: `virt_${randomUUID()}`,
-      image_data: buf.toString("base64"),
-      mime_type: format === "jpeg" ? "image/jpeg" : "image/png",
-      width: outW,
-      height: outH,
-      display_id: "virtual-0"
-    };
+      const convertArgs: string[] = [
+        "-size",
+        `${this.width}x${this.height}`,
+        "xc:#181a1f"
+      ];
+      for (const layer of layers) {
+        const gx = layer.x >= 0 ? `+${layer.x}` : `${layer.x}`;
+        const gy = layer.y >= 0 ? `+${layer.y}` : `${layer.y}`;
+        convertArgs.push(layer.file, "-geometry", `${gx}${gy}`, "-composite");
+      }
+      if (maxWidth) {
+        convertArgs.push("-resize", `${maxWidth}x`);
+      }
+      if (format === "jpeg") {
+        const q = Math.max(30, Math.min(100, Math.round(options.quality ?? 75)));
+        convertArgs.push("-quality", String(q), "jpeg:-");
+      } else {
+        convertArgs.push("png:-");
+      }
+
+      const buf = await execFileBuffer("convert", convertArgs, env, 10_000);
+      const outW = maxWidth ?? this.width;
+      const outH = maxWidth ? Math.round((this.height * maxWidth) / this.width) : this.height;
+      return {
+        screenshot_id: `virt_${randomUUID()}`,
+        image_data: buf.toString("base64"),
+        mime_type: format === "jpeg" ? "image/jpeg" : "image/png",
+        width: outW,
+        height: outH,
+        display_id: "virtual-0"
+      };
+    } finally {
+      try {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+      } catch {
+        // Best-effort temp cleanup.
+      }
+    }
   }
 
   async getWindows(): Promise<WindowInfo[]> {
@@ -424,9 +449,47 @@ export class VirtualDesktopRuntime implements DesktopRuntime {
     }
   }
 
+  private async activateWindowById(rawId: string): Promise<void> {
+    const env = this.getIsolatedEnv();
+    await execFileText("wmctrl", ["-i", "-a", rawId], env, 4_000).catch(() => {});
+    await execFileText("xdotool", ["windowfocus", rawId], env, 4_000).catch(() => {});
+    this.lastFocusedWindowId = rawId;
+  }
+
+  private async ensureWindowFocusAtPoint(x: number, y: number): Promise<void> {
+    const windows = await this.getWindows();
+    // wmctrl lists bottom-to-top, so iterate in reverse to pick the topmost window under (x, y).
+    for (let i = windows.length - 1; i >= 0; i--) {
+      const win = windows[i]!;
+      const { x: wx, y: wy, width, height } = win.bounds;
+      if (x >= wx && x < wx + width && y >= wy && y < wy + height) {
+        const rawId = win.id.replace(/^x11:/, "");
+        await this.activateWindowById(rawId);
+        return;
+      }
+    }
+  }
+
+  private async ensureAnyWindowFocused(): Promise<void> {
+    if (this.lastFocusedWindowId) {
+      await execFileText(
+        "xdotool",
+        ["windowfocus", this.lastFocusedWindowId],
+        this.getIsolatedEnv(),
+        3_000
+      ).catch(() => {});
+      return;
+    }
+    const windows = await this.getWindows();
+    const top = windows[windows.length - 1];
+    if (top) {
+      await this.activateWindowById(top.id.replace(/^x11:/, ""));
+    }
+  }
+
   async focusWindow(options: FocusWindowOptions): Promise<ActionResult> {
     const rawId = options.window_id.replace(/^x11:/, "");
-    await execFileText("wmctrl", ["-i", "-a", rawId], this.getIsolatedEnv(), 5_000);
+    await this.activateWindowById(rawId);
     return { completed: true, details: { window_id: options.window_id } };
   }
 
@@ -435,6 +498,7 @@ export class VirtualDesktopRuntime implements DesktopRuntime {
   }
 
   async click(options: ClickOptions): Promise<ActionResult> {
+    await this.ensureWindowFocusAtPoint(options.x, options.y);
     const btn = mapButton(options.button);
     const repeat = Math.max(1, Math.min(3, options.click_count ?? 1));
     await execFileText(
@@ -465,6 +529,7 @@ export class VirtualDesktopRuntime implements DesktopRuntime {
   }
 
   async typeText(options: TypeTextOptions): Promise<ActionResult> {
+    await this.ensureAnyWindowFocused();
     await execFileText(
       "xdotool",
       ["type", "--delay", "12", "--clearmodifiers", "--", options.text],
@@ -475,6 +540,7 @@ export class VirtualDesktopRuntime implements DesktopRuntime {
   }
 
   async pressKey(options: PressKeyOptions): Promise<ActionResult> {
+    await this.ensureAnyWindowFocused();
     const combo = options.keys.map(mapKeyName).join("+");
     await execFileText("xdotool", ["key", "--clearmodifiers", combo], this.getIsolatedEnv(), 5_000);
     return { completed: true, details: { keys: options.keys } };
