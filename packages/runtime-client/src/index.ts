@@ -12,3 +12,13 @@ export {
   type FakeDesktopRuntimeOptions,
   type RecordedRuntimeCall
 } from "./fake-runtime.js";
+export {
+  VirtualDesktopRuntime,
+  type VirtualDesktopOptions,
+  type VirtualDesktopStatus
+} from "./virtual-desktop-runtime.js";
+export {
+  SwitchableDesktopRuntime,
+  type RuntimeMode,
+  type RuntimeModeStatus
+} from "./switchable-runtime.js";

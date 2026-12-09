@@ -70,6 +70,7 @@ export function App() {
     ApprovalMode | "always_ask"
   >("risk_based");
   const [activeModelLabel, setActiveModelLabel] = useState<string>("");
+  const [runtimeMode, setRuntimeMode] = useState<"host" | "virtual">("host");
   const [rpcHealth, setRpcHealth] = useState<{
     status: "healthy" | "hung" | "disconnected";
     latency_ms: number | null;
@@ -226,6 +227,17 @@ export function App() {
       })
       .catch(() => {
         // View-level requests report specific auth or connectivity failures.
+      });
+
+    void client
+      .getRuntimeMode()
+      .then((res) => {
+        if (res.mode === "virtual" || res.mode === "host") {
+          setRuntimeMode(res.mode);
+        }
+      })
+      .catch(() => {
+        // Optional endpoint on older servers.
       });
 
     let heartbeatAlive = true;
@@ -445,6 +457,18 @@ export function App() {
         </nav>
 
         <div className="header-controls">
+          {runtimeMode === "virtual" ? (
+            <button
+              type="button"
+              className="btn btn-quiet"
+              onClick={() => setActiveTab("settings")}
+              title="AI agents are running in an isolated virtual desktop (zero cursor conflict)"
+            >
+              <IconCpu />
+              <span>Virtual Desktop</span>
+            </button>
+          ) : null}
+
           {yoloBadgeText ? (
             <button
               type="button"
@@ -591,6 +615,7 @@ export function App() {
             onCredentialsSaved={handleCredentialsSaved}
             onAuthRequired={handleAuthRequired}
             onNotify={pushToast}
+            onRuntimeModeChange={setRuntimeMode}
           />
         ) : null}
       </main>

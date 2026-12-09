@@ -8,7 +8,11 @@ import type {
   LLMProvider,
   ModelInfo
 } from "@danzz/contracts";
-import { DesktopRuntimeError, UdsDesktopRuntime } from "@danzz/runtime-client";
+import {
+  DesktopRuntimeError,
+  SwitchableDesktopRuntime,
+  UdsDesktopRuntime
+} from "@danzz/runtime-client";
 import { EphemeralScreenshotStore, TesseractOcrEngine } from "@danzz/vision";
 import {
   AgentRunner,
@@ -168,7 +172,8 @@ export async function bootstrapAgentServer(
   const store = new SqliteStore(opts.dbPath);
   const secretStore = new LibsecretStore();
   const policy = new PolicyEngine(store);
-  const runtime = new UdsDesktopRuntime({ socketPath: opts.socketPath });
+  const hostRuntime = new UdsDesktopRuntime({ socketPath: opts.socketPath });
+  const runtime = new SwitchableDesktopRuntime(hostRuntime);
   const screenshotStore = new EphemeralScreenshotStore();
   const ocrEngine = new TesseractOcrEngine();
   const eventBus = new EventBus();
@@ -198,6 +203,7 @@ export async function bootstrapAgentServer(
       secretStore,
       policy,
       runtime,
+      runtimeModeController: runtime,
       registry,
       runner,
       screenshotStore,

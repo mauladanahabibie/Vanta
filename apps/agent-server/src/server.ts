@@ -7,7 +7,11 @@ import os from "node:os";
 import path from "node:path";
 import { WebSocket, WebSocketServer } from "ws";
 import type { ApprovalMode, ErrorCode, ModelInfo } from "@danzz/contracts";
-import { DesktopRuntimeError } from "@danzz/runtime-client";
+import {
+  DesktopRuntimeError,
+  type RuntimeMode,
+  type RuntimeModeStatus
+} from "@danzz/runtime-client";
 import type { EphemeralScreenshotStore } from "@danzz/vision";
 import {
   ALLOWED_SETTING_KEYS,
@@ -97,6 +101,13 @@ export interface AgentServerDeps {
   secretStore: SecretStore;
   policy: PolicyEngine;
   runtime: DesktopRuntimeClient;
+  runtimeModeController?: {
+    getModeStatus(): RuntimeModeStatus;
+    setMode(
+      mode: RuntimeMode,
+      options?: { width?: number; height?: number }
+    ): Promise<RuntimeModeStatus>;
+  };
   registry: ToolRegistry;
   runner: AgentRunner;
   screenshotStore: EphemeralScreenshotStore;
@@ -962,6 +973,64 @@ export function createAgentServer(
 
     if (method === "GET" && subPath === "/system/capabilities") {
       sendJson(res, 200, await deps.runtime.getCapabilities());
+      return;
+    }
+
+    if (method === "GET" && subPath === "/runtime/mode") {
+      if (!deps.runtimeModeController) {
+        sendJson(res, 200, {
+          mode: "host",
+          supported: false,
+          virtual: {
+            running: false,
+            display: null,
+            wayland_display: null,
+            width: 1920,
+            height: 1080,
+            pid: null
+          }
+        });
+        return;
+      }
+      sendJson(res, 200, {
+        ...deps.runtimeModeController.getModeStatus(),
+        supported: true
+      });
+      return;
+    }
+
+    if (method === "POST" && subPath === "/runtime/mode") {
+      if (!deps.runtimeModeController) {
+        sendError(
+          res,
+          501,
+          "CAPABILITY_UNAVAILABLE",
+          "Virtual Desktop switching is not available on this server"
+        );
+        return;
+      }
+      const body = await readJsonBody(req, maxBodyBytes);
+      if (body.mode !== "host" && body.mode !== "virtual") {
+        throw new HttpError(
+          400,
+          "INVALID_ARGUMENT",
+          "Field 'mode' must be 'host' or 'virtual'"
+        );
+      }
+      const width = typeof body.width === "number" ? body.width : undefined;
+      const height = typeof body.height === "number" ? body.height : undefined;
+      const nextStatus = await deps.runtimeModeController.setMode(body.mode, {
+        width,
+        height
+      });
+      deps.eventBus.emit("desktop.window_changed", {
+        runtime_mode: nextStatus.mode,
+        virtual_display: nextStatus.virtual.display
+      });
+      sendJson(res, 200, {
+        ...nextStatus,
+        supported: true
+      });
       return;
     }
 

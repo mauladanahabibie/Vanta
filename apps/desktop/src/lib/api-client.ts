@@ -125,6 +125,19 @@ export interface RpcHealthResponse {
   error?: string;
 }
 
+export interface RuntimeModeResponse {
+  mode: "host" | "virtual";
+  supported: boolean;
+  virtual: {
+    running: boolean;
+    display: string | null;
+    wayland_display: string | null;
+    width: number;
+    height: number;
+    pid: number | null;
+  };
+}
+
 export type ExternalAgentStatus = "pending" | "approved" | "denied";
 
 export interface ExternalAgentRecord {
@@ -397,6 +410,20 @@ export class AgentApiClient {
 
   getRpcHealth(): Promise<RpcHealthResponse> {
     return this.request("/health/rpc", { method: "GET" });
+  }
+
+  getRuntimeMode(): Promise<RuntimeModeResponse> {
+    return this.request("/runtime/mode", { method: "GET" });
+  }
+
+  setRuntimeMode(
+    mode: "host" | "virtual",
+    options?: { width?: number; height?: number }
+  ): Promise<RuntimeModeResponse> {
+    return this.request("/runtime/mode", {
+      method: "POST",
+      body: JSON.stringify({ mode, ...(options ?? {}) })
+    });
   }
 
   emergencyStop(): Promise<{

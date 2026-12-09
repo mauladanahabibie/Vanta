@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import type { ApprovalMode, DisplayInfo } from "@danzz/contracts";
 import {
   IconCheck,
+  IconCpu,
   IconMoon,
   IconRefresh,
   IconSave,
@@ -10,7 +11,11 @@ import {
   IconX
 } from "../../components/Icons.js";
 import { StateBox } from "../../components/StateBox.js";
-import { AgentApiClient, ApiError } from "../../lib/api-client.js";
+import {
+  AgentApiClient,
+  ApiError,
+  type RuntimeModeResponse
+} from "../../lib/api-client.js";
 
 interface SettingsViewProps {
   client: AgentApiClient;
@@ -20,6 +25,7 @@ interface SettingsViewProps {
   onCredentialsSaved: (serverUrl: string, token: string) => void;
   onAuthRequired: () => void;
   onNotify?: (message: string, variant?: "ok" | "warn" | "err") => void;
+  onRuntimeModeChange?: (mode: "host" | "virtual") => void;
 }
 
 export function SettingsView({
@@ -29,7 +35,8 @@ export function SettingsView({
   onDefaultApprovalModeChange,
   onCredentialsSaved,
   onAuthRequired,
-  onNotify
+  onNotify,
+  onRuntimeModeChange
 }: SettingsViewProps) {
   const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
   const [loadError, setLoadError] = useState("");
@@ -47,6 +54,8 @@ export function SettingsView({
   const [allowedDisplays, setAllowedDisplays] = useState<string[]>([]);
   const [savingDisplays, setSavingDisplays] = useState(false);
   const [resettingPortal, setResettingPortal] = useState(false);
+  const [runtimeModeInfo, setRuntimeModeInfo] = useState<RuntimeModeResponse | null>(null);
+  const [switchingMode, setSwitchingMode] = useState(false);
 
   const [gatewayUrl, setGatewayUrl] = useState(client.getServerUrl());
   const [gatewayToken, setGatewayToken] = useState(client.getToken());
@@ -75,6 +84,15 @@ export function SettingsView({
 
   useEffect(() => {
     void loadSettings();
+    void client
+      .getRuntimeMode()
+      .then((res) => {
+        setRuntimeModeInfo(res);
+        onRuntimeModeChange?.(res.mode);
+      })
+      .catch(() => {
+        // Optional endpoint.
+      });
     void client
       .getDisplays(true)
       .then((res) => {
@@ -218,6 +236,33 @@ export function SettingsView({
       );
     } finally {
       setResettingPortal(false);
+    }
+  }
+
+  async function handleSwitchRuntimeMode(nextMode: "host" | "virtual") {
+    setSwitchingMode(true);
+    try {
+      const res = await client.setRuntimeMode(nextMode, { width: 1920, height: 1080 });
+      setRuntimeModeInfo(res);
+      onRuntimeModeChange?.(res.mode);
+      const disp = await client.getDisplays(true).catch(() => ({ displays: [] }));
+      setAllDisplays(Array.isArray(disp.displays) ? disp.displays : []);
+      onNotify?.(
+        nextMode === "virtual"
+          ? `Virtual Desktop active (${res.virtual.display ?? "isolated"} | ${res.virtual.width}x${res.virtual.height}). Your physical mouse is now free.`
+          : "Switched back to Host Desktop.",
+        "ok"
+      );
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        onAuthRequired();
+      }
+      onNotify?.(
+        err instanceof Error ? err.message : "Failed to switch desktop mode.",
+        "err"
+      );
+    } finally {
+      setSwitchingMode(false);
     }
   }
 
@@ -375,6 +420,55 @@ export function SettingsView({
         </div>
 
         <div className="stack-md">
+          <div className="panel stack-sm">
+            <div className="panel-header" style={{ marginBottom: 0 }}>
+              <h2 className="panel-title">Virtual Desktop Mode (No Cursor Conflict)</h2>
+              <span
+                className={`badge ${
+                  runtimeModeInfo?.mode === "virtual" ? "badge-ok" : ""
+                }`}
+              >
+                {runtimeModeInfo?.mode === "virtual"
+                  ? `Virtual (${runtimeModeInfo.virtual.display ?? "active"})`
+                  : "Host Desktop"}
+              </span>
+            </div>
+            <p className="muted-note">
+              Runs AI agents inside an isolated headless Mutter display with its own cursor and keyboard so you can keep using your mouse freely. Watch AI live in Workbench Live Preview.
+            </p>
+            <div className="segmented" role="group" aria-label="Desktop runtime mode">
+              <button
+                type="button"
+                className="seg-btn"
+                aria-pressed={(runtimeModeInfo?.mode ?? "host") === "host"}
+                disabled={switchingMode}
+                onClick={() => void handleSwitchRuntimeMode("host")}
+              >
+                <span>Host Desktop</span>
+              </button>
+              <button
+                type="button"
+                className="seg-btn"
+                aria-pressed={runtimeModeInfo?.mode === "virtual"}
+                disabled={switchingMode || runtimeModeInfo?.supported === false}
+                onClick={() => void handleSwitchRuntimeMode("virtual")}
+              >
+                <IconCpu />
+                <span>
+                  {switchingMode && runtimeModeInfo?.mode !== "virtual"
+                    ? "Starting Virtual..."
+                    : "Virtual Desktop (Isolated)"}
+                </span>
+              </button>
+            </div>
+            {runtimeModeInfo?.mode === "virtual" ? (
+              <p className="muted-note mono">
+                Isolated display: {runtimeModeInfo.virtual.display} ({runtimeModeInfo.virtual.width}x
+                {runtimeModeInfo.virtual.height}) | Apps launched via process.launch open inside this virtual desktop.
+              </p>
+            ) : null}
+          </div>
+
           <div className="panel stack-sm">
             <div className="panel-header" style={{ marginBottom: 0 }}>
               <h2 className="panel-title">Display Access (Allowed Monitors)</h2>
