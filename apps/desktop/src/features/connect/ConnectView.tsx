@@ -375,18 +375,20 @@ export function ConnectView({
         {
           id: "mcp-local",
           title: "Local MCP Config (JSON)",
-          note: "For Hermes, Claude Desktop, or Cursor running on this same laptop.",
+          note: "For Antigravity, Hermes, OpenCode, OMP, Claude Code, or Cursor on this machine (includes Virtual Desktop Mode + Workbench approvals).",
           content: JSON.stringify(
             {
               mcpServers: {
-                "danzz-computer": {
+                vanta: {
                   command: info.node_path,
                   args: [
                     info.mcp_entry_path,
                     "--transport",
                     "stdio",
+                    "--gateway",
+                    `http://127.0.0.1:${info.port}`,
                     "--scopes",
-                    "observe,interact"
+                    "observe,interact,execute"
                   ]
                 }
               }

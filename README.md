@@ -10,20 +10,25 @@ Vanta is a local-first desktop automation gateway and operator workbench for AI 
   - Separate approval policies for **Autonomous Tasks** (`POST /tasks`) and **Direct External Actions** (`POST /actions`), including optional YOLO mode per surface.
   - SHA-256 argument-bound approvals with 5-minute TTL, desktop notifications (`notify-send`), and a one-click **Emergency Stop All Tasks** action in the system tray.
   - **Privacy & Excluded Apps**: Block AI agents from seeing, listing, clicking, typing into, or launching selected apps (masked solid black in screenshots and live streams, enforced even in YOLO mode).
+  - **Per-Monitor Access Control**: Restrict agent observation and clicks to specific monitors (`allowed_displays`) and reset GNOME portal share tokens from Settings.
+- **Isolated Virtual Desktop Mode (Zero Cursor Conflict)**:
+  - Switch between `host` desktop and an isolated headless Mutter virtual display (`virtual-0`) from Settings, `POST /api/v1/runtime/mode`, or the `runtime.set_mode` MCP tool so AI agents can launch, click, and type in GUI apps without moving your physical mouse cursor.
 - **Connect any LLM or external agent**:
   - Dedicated **LLM** tab with auto-detection and 1-click connect for local OpenAI-compatible providers (`OpenCode`, `Hermes`, `OMP`, `Ollama`, `LM Studio`, `LiteLLM`, `VansRouter`) and direct CLI bridge support (`OpenCode-Hop`).
-  - Dedicated **Connect** tab with Tailscale Private HTTPS Proxy helpers, live-generated external agent API prompts, and MCP STDIO configuration.
+  - Dedicated **Connect** tab with Tailscale Private HTTPS Proxy helpers, live-generated external agent API prompts, and Gateway-backed MCP STDIO configuration.
 
 ## Architecture
 
 - `runtimes/linux/`: Rust workspace (`danzz-runtime-proto` and `danzz-runtime-linux`). Interactive session daemon for GNOME Wayland `ScreenCast` + `RemoteDesktop` portals (`ashpd`), PipeWire frame capture with JPEG downscaling and pixel redaction, AT-SPI2 + XWayland (`wmctrl`) window listing, and Unix Domain Socket RPC (`0600`, `SO_PEERCRED` peer UID verification).
 - `schemas/`: JSON Schema Draft 2020-12 definitions for all 18 desktop tools, capabilities, and WebSocket event envelopes.
 - `packages/contracts`: Shared TypeScript contracts and `Ajv2020` schema validation.
-- `packages/runtime-client`: `UdsDesktopRuntime` (with RPC ping heartbeat and auto-recovery watchdog) and `FakeDesktopRuntime`.
+- `packages/runtime-client`: `UdsDesktopRuntime` (with RPC ping heartbeat and auto-recovery watchdog), `VirtualDesktopRuntime` (headless Mutter + Xwayland isolated display), `SwitchableDesktopRuntime`, and `FakeDesktopRuntime`.
 - `packages/vision`: `EphemeralScreenshotStore` (in-memory ring buffer, never written to disk by default), `TesseractOcrEngine`, and untrusted observation wrapping.
 - `packages/agent`: `SqliteStore` (`node:sqlite`), `LibsecretStore` (OS Secret Service via `secret-tool`), `PolicyEngine`, `PrivacyGuard`, `ToolRegistry`, `OpenAICompatProvider`, `OpenCodeHopProvider`, `EventBus`, and `AgentRunner`.
-- `apps/agent-server`: Local HTTP/WS/MJPEG gateway (`127.0.0.1:17890` by default) with per-install `0600` bearer token authentication, RPC health probe (`/api/v1/health/rpc`), and emergency stop (`/api/v1/emergency-stop`).
-- `apps/mcp-server`: MCP STDIO server sharing the same `ToolRegistry` and `PolicyEngine`.
+- `apps/agent-server`: Local HTTP/WS/MJPEG gateway (`127.0.0.1:17890` by default) with per-install `0600` bearer token authentication, RPC health probe (`/api/v1/health/rpc`), runtime mode switching (`/api/v1/runtime/mode`), and emergency stop (`/api/v1/emergency-stop`).
+- `apps/mcp-server`: MCP STDIO server supporting both direct runtime mode and gateway-backed mode (`--gateway http://127.0.0.1:17890`) with Virtual Desktop switching (`runtime.get_mode`, `runtime.set_mode`).
+- `skills/vanta/SKILL.md`: Built-in agent skill teaching AI coding agents how to use Vanta MCP tools, Virtual Desktop Mode, coordinate rules, and privacy guardrails.
+- `scripts/install-agent-integrations.mjs`: One-command installer for registering Vanta MCP and the Vanta skill across local agents.
 - `apps/desktop`: Tauri 2 + React operator workbench with single-instance UDS lock, system tray, live observation preview with pointer overlay, Activity/Audit export (JSON/CSV), Connect, LLM, and Settings views.
 
 ## Security & Privacy Model
@@ -82,20 +87,120 @@ cargo test --manifest-path runtimes/linux/Cargo.toml
 cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
 ```
 
+## Connecting Local Coding Agents (MCP + Skill)
+
+Vanta ships with a **Gateway-backed MCP STDIO server** (`apps/mcp-server`) and a built-in **Agent Skill** ([skills/vanta/SKILL.md](skills/vanta/SKILL.md)) so local coding agents can see screens, click buttons, type text, and switch into isolated Virtual Desktop Mode without Tailscale or manual curl calls.
+
+### One-Command Installer
+
+After running `pnpm -r build`, register the `vanta` MCP server and install `skills/vanta` into all detected agents on your machine (**Antigravity**, **Gemini CLI**, **Hermes**, **OpenCode / OpenCode-Hop**, **OMP**, **Claude Code**, **Codex**, **Cursor**, and **OpenBot**):
+
+```bash
+# Preview what will be installed
+node scripts/install-agent-integrations.mjs --dry-run
+
+# Install MCP config + Vanta skill into all detected agents
+node scripts/install-agent-integrations.mjs
+```
+
+Optional flags:
+- `--gateway <url>`: Target gateway URL (default `http://127.0.0.1:17890`)
+- `--scopes <list>`: Comma-separated MCP scopes from `observe,interact,execute` (default `observe,interact,execute`)
+
+Restart your agent/IDE after installing, and make sure the **Vanta desktop app** is running when invoking GUI tools.
+
+### Why Use `--gateway` Mode?
+
+Passing `--gateway http://127.0.0.1:17890` connects MCP calls through Vanta's local gateway (auto-reading `~/.local/share/danzz-computer/auth.token` or `VANTA_TOKEN`) instead of opening a separate UDS connection:
+
+- Exposes all **18 core desktop tools** plus `runtime.get_mode` and `runtime.set_mode` (`host` / `virtual` switching).
+- Returns `computer.screenshot` directly as a native MCP `image` content block alongside coordinate metadata.
+- Respects Vanta Workbench settings: **Virtual Desktop Mode**, `blocked_apps`, `allowed_displays`, approval popups / Direct YOLO, and Activity logs.
+- Advertises tool schemas immediately at IDE startup even before Vanta is opened (and returns a clear `RUNTIME_DISCONNECTED` hint if Vanta is closed when called).
+
+### Manual MCP Configuration Examples
+
+**Antigravity (`~/.gemini/antigravity/mcp_config.json`), Gemini CLI (`~/.gemini/settings.json`), OMP (`~/.omp/agent/mcp.json`), Claude Code (`~/.claude.json`), or Cursor (`~/.cursor/mcp.json`):**
+
+```json
+{
+  "mcpServers": {
+    "vanta": {
+      "command": "node",
+      "args": [
+        "/path/to/Vanta/apps/mcp-server/dist/index.js",
+        "--transport",
+        "stdio",
+        "--gateway",
+        "http://127.0.0.1:17890",
+        "--scopes",
+        "observe,interact,execute"
+      ]
+    }
+  }
+}
+```
+
+**Hermes (`~/.hermes/config.yaml` under `mcp_servers:`):**
+
+```yaml
+  vanta:
+    command: node
+    args:
+      - /path/to/Vanta/apps/mcp-server/dist/index.js
+      - --transport
+      - stdio
+      - --gateway
+      - http://127.0.0.1:17890
+      - --scopes
+      - observe,interact,execute
+    enabled: true
+```
+
+**OpenCode / OpenCode-Hop (`~/.config/opencode/opencode.json` under `mcp.servers`):**
+
+```json
+{
+  "vanta": {
+    "type": "local",
+    "command": [
+      "node",
+      "/path/to/Vanta/apps/mcp-server/dist/index.js",
+      "--transport",
+      "stdio",
+      "--gateway",
+      "http://127.0.0.1:17890",
+      "--scopes",
+      "observe,interact,execute"
+    ]
+  }
+}
+```
+
+**Codex (`~/.codex/config.toml`):**
+
+```toml
+[mcp_servers.vanta]
+command = "node"
+args = ["/path/to/Vanta/apps/mcp-server/dist/index.js", "--transport", "stdio", "--gateway", "http://127.0.0.1:17890", "--scopes", "observe,interact,execute"]
+startup_timeout_sec = 30
+```
+
 ## API & MCP Quick Reference
 
 All `/api/v1/*` endpoints (except `GET /health`) require `Authorization: Bearer <TOKEN>`.
 
 - `GET /api/v1/health/rpc` - Live runtime RPC ping and latency (`healthy`, `hung`, `disconnected`)
+- `GET /api/v1/runtime/mode` and `POST /api/v1/runtime/mode` - Check or switch between `host` and isolated `virtual` desktop mode
 - `GET /api/v1/displays` and `GET /api/v1/windows` - Active monitors and visible windows
 - `GET /api/v1/stream?display_id=<id>&fps=5&max_width=1280&quality=70` - Live MJPEG stream (`1-60` FPS)
 - `POST /api/v1/screenshots` - Full-resolution verification capture with `display_origin`
-- `POST /api/v1/actions` - Direct tool execution (`computer.click`, `computer.type_text`, `accessibility.get_tree`, etc.)
+- `POST /api/v1/actions` - Direct tool execution (`computer.click`, `computer.type_text`, `a11y.get_tree`, etc.)
 - `POST /api/v1/tasks` - Autonomous multi-step task execution
 - `POST /api/v1/emergency-stop` - Immediately cancel all active tasks
 - `GET /api/v1/tools` - Live JSON Schemas for all registered tools
 
-For MCP clients, see [examples/mcp-config.json](examples/mcp-config.json).
+For a standalone MCP JSON template, see [examples/mcp-config.json](examples/mcp-config.json).
 
 ## License
 

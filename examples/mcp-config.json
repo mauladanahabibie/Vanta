@@ -1,10 +1,15 @@
 {
   "mcpServers": {
-    "danzz-computer": {
-      "command": "danzz-computer-mcp",
+    "vanta": {
+      "command": "node",
       "args": [
+        "/path/to/Vanta/apps/mcp-server/dist/index.js",
         "--transport",
-        "stdio"
+        "stdio",
+        "--gateway",
+        "http://127.0.0.1:17890",
+        "--scopes",
+        "observe,interact,execute"
       ]
     }
   }

@@ -12,7 +12,8 @@ import {
 } from "@danzz/agent";
 import {
   DEFAULT_MCP_SCOPES,
-  createDanzzMcpServer
+  createDanzzMcpServer,
+  createGatewayMcpServer
 } from "./mcp-adapter.js";
 
 export * from "./mcp-adapter.js";
@@ -24,6 +25,8 @@ export interface McpCliOptions {
   scopes: McpScope[];
   socketPath?: string;
   dbPath?: string;
+  gatewayUrl?: string;
+  tokenFilePath?: string;
 }
 
 export function parseCliArgs(argv: string[]): McpCliOptions {
@@ -31,6 +34,11 @@ export function parseCliArgs(argv: string[]): McpCliOptions {
   let scopes: McpScope[] = [...DEFAULT_MCP_SCOPES];
   let socketPath = process.env.DANZZ_RUNTIME_SOCKET?.trim() || undefined;
   let dbPath = process.env.DANZZ_DB_PATH?.trim() || undefined;
+  let gatewayUrl =
+    process.env.VANTA_GATEWAY_URL?.trim() ||
+    process.env.DANZZ_GATEWAY_URL?.trim() ||
+    undefined;
+  let tokenFilePath = process.env.VANTA_TOKEN_FILE?.trim() || undefined;
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
@@ -62,6 +70,20 @@ export function parseCliArgs(argv: string[]): McpCliOptions {
       socketPath = argv[++i];
     } else if (arg === "--db") {
       dbPath = argv[++i];
+    } else if (arg === "--gateway") {
+      const val = (argv[++i] ?? "").trim();
+      if (!/^https?:\/\/.+/i.test(val)) {
+        throw new Error(
+          `Invalid --gateway URL '${val}'. Expected an http:// or https:// URL.`
+        );
+      }
+      gatewayUrl = val;
+    } else if (arg === "--token-file") {
+      const val = (argv[++i] ?? "").trim();
+      if (!val) {
+        throw new Error("--token-file requires a file path");
+      }
+      tokenFilePath = val;
     } else {
       throw new Error(`Unknown CLI argument '${arg}'`);
     }
@@ -71,12 +93,39 @@ export function parseCliArgs(argv: string[]): McpCliOptions {
     transport: "stdio",
     scopes,
     ...(socketPath ? { socketPath } : {}),
-    ...(dbPath ? { dbPath } : {})
+    ...(dbPath ? { dbPath } : {}),
+    ...(gatewayUrl ? { gatewayUrl } : {}),
+    ...(tokenFilePath ? { tokenFilePath } : {})
   };
 }
 
 async function main(): Promise<void> {
   const opts = parseCliArgs(process.argv.slice(2));
+
+  if (opts.gatewayUrl) {
+    const { server } = createGatewayMcpServer({
+      gatewayUrl: opts.gatewayUrl,
+      mcpScopes: opts.scopes,
+      tokenFilePath: opts.tokenFilePath
+    });
+    const transport = new StdioServerTransport();
+    await server.connect(transport);
+
+    let closing = false;
+    const shutdown = async () => {
+      if (closing) return;
+      closing = true;
+      await server.close().catch(() => {});
+    };
+    process.once("SIGINT", () => {
+      void shutdown().finally(() => process.exit(0));
+    });
+    process.once("SIGTERM", () => {
+      void shutdown().finally(() => process.exit(0));
+    });
+    return;
+  }
+
   const store = new SqliteStore(opts.dbPath);
   const policy = new PolicyEngine(store);
   const runtime = new UdsDesktopRuntime({ socketPath: opts.socketPath });
