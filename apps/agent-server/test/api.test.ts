@@ -988,6 +988,8 @@ describe("agent-server auth and REST/WS API", () => {
     });
 
     expect(detectServeEnabledForPort("https://fedora.ts.net\n|-- / proxy http://127.0.0.1:17890", 17890)).toBe(true);
+    expect(detectServeEnabledForPort("https://fedora.ts.net\n|-- / proxy http://127.0.0.1:17890", 17890, "fedora.ts.net")).toBe(true);
+    expect(detectServeEnabledForPort("https://192.ts.net\n|-- / proxy http://127.0.0.1:17890", 17890, "fedora.ts.net")).toBe(false);
     expect(detectServeEnabledForPort("No serve config", 17890)).toBe(false);
 
     expect(isAllowedRemoteAccessUrl("https://tailscale.com/download/linux")).toBe(true);

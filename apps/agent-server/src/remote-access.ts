@@ -176,13 +176,27 @@ export function parseTailscaleStatusJson(raw: string): Partial<TailscaleStatus> 
   };
 }
 
+export function extractServedHostname(rawServeStatus: string): string | null {
+  const match = /https:\/\/([^\s/:]+)/i.exec(rawServeStatus);
+  return match?.[1] ? match[1].toLowerCase().replace(/\.+$/, "") : null;
+}
+
 export function detectServeEnabledForPort(
   rawServeStatus: string,
-  port: number
+  port: number,
+  expectedDnsName?: string | null
 ): boolean {
   if (!rawServeStatus.trim()) return false;
   const targetPatterns = [`127.0.0.1:${port}`, `localhost:${port}`];
-  return targetPatterns.some((pattern) => rawServeStatus.includes(pattern));
+  const portMatched = targetPatterns.some((pattern) => rawServeStatus.includes(pattern));
+  if (!portMatched) return false;
+  if (expectedDnsName) {
+    const servedHost = extractServedHostname(rawServeStatus);
+    if (servedHost && servedHost !== expectedDnsName.toLowerCase().replace(/\.+$/, "")) {
+      return false;
+    }
+  }
+  return true;
 }
 
 export function isAllowedRemoteAccessUrl(rawUrl: string): boolean {
@@ -341,11 +355,19 @@ export function createSystemRemoteAccessController(opts?: {
 
     let serveEnabled = false;
     let serveUrl: string | null = null;
+    let serveError: string | null = null;
     if (parsed.state === "connected") {
       const serveRes = await execFileAsync("tailscale", ["serve", "status"], 3_000);
-      serveEnabled = detectServeEnabledForPort(serveRes.stdout, port);
+      serveEnabled = detectServeEnabledForPort(serveRes.stdout, port, parsed.dns_name);
       if (serveEnabled && parsed.dns_name) {
         serveUrl = `https://${parsed.dns_name}`;
+      } else if (
+        !serveEnabled &&
+        parsed.dns_name &&
+        detectServeEnabledForPort(serveRes.stdout, port)
+      ) {
+        const staleHost = extractServedHostname(serveRes.stdout);
+        serveError = `Tailscale Serve is bound to stale host (${staleHost ?? "unknown"}) instead of ${parsed.dns_name}. Re-enable HTTPS Proxy to rebind.`;
       }
     }
 
@@ -369,7 +391,7 @@ export function createSystemRemoteAccessController(opts?: {
         serve_url: serveUrl,
         download_url: TAILSCALE_DOWNLOAD_URL,
         install_command: TAILSCALE_INSTALL_COMMAND,
-        error: null
+        error: serveError
       }
     };
   }
@@ -422,6 +444,30 @@ export function createSystemRemoteAccessController(opts?: {
     port: number,
     enabled: boolean
   ): Promise<RemoteAccessActionResult> {
+    if (enabled) {
+      // Clear stale host bindings (e.g. after DHCP hostname change) before enabling.
+      const directReset = await execFileAsync("tailscale", ["serve", "reset"], 6_000);
+      if (!directReset.ok && !directReset.notFound) {
+        const resetCombined = `${directReset.stdout}\n${directReset.stderr}\n${directReset.message}`;
+        if (needsPrivilegeEscalation(resetCombined)) {
+          const pkRes = await execFileAsync(
+            "pkexec",
+            ["sh", "-c", `tailscale serve reset && tailscale serve --bg http://127.0.0.1:${port}`],
+            30_000
+          );
+          if (!pkRes.ok) {
+            throw new Error(
+              `${pkRes.stdout}\n${pkRes.stderr}`.trim() || pkRes.message || "Failed to update Tailscale Serve."
+            );
+          }
+          const updated = await getStatus(port);
+          return {
+            remote_access: updated,
+            action_message: `Private Tailnet HTTPS proxy enabled${updated.tailscale.serve_url ? ` at ${updated.tailscale.serve_url}` : ""}.`
+          };
+        }
+      }
+    }
     const args = enabled
       ? ["serve", "--bg", `http://127.0.0.1:${port}`]
       : ["serve", "--https=443", "off"];
