@@ -2,6 +2,11 @@
 name = "danzz-desktop"
 version = "0.1.0"
 edition = "2021"
+default-run = "vanta"
+
+[[bin]]
+name = "vanta"
+path = "src/main.rs"
 
 [lib]
 name = "danzz_desktop_lib"

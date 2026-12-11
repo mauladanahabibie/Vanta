@@ -9,6 +9,8 @@ fi
 
 DESKTOP_BIN=""
 for candidate in \
+  "${ROOT_DIR}/apps/desktop/src-tauri/target/release/vanta" \
+  "${ROOT_DIR}/apps/desktop/src-tauri/target/debug/vanta" \
   "${ROOT_DIR}/apps/desktop/src-tauri/target/release/danzz-desktop" \
   "${ROOT_DIR}/apps/desktop/src-tauri/target/debug/danzz-desktop"; do
   if [[ -x "${candidate}" ]]; then
@@ -18,7 +20,7 @@ for candidate in \
 done
 
 if [[ -z "${DESKTOP_BIN}" ]]; then
-  echo "Error: binary desktop Danzz Computer belum dibangun." >&2
+  echo "Error: binary desktop Vanta belum dibangun." >&2
   echo "Jalankan: pnpm --filter @danzz/desktop tauri build --debug --no-bundle" >&2
   exit 1
 fi

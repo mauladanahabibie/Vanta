@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-LAUNCHER="${ROOT_DIR}/danzz-computer"
+LAUNCHER="${ROOT_DIR}/vanta"
 ICON_PATH="${ROOT_DIR}/apps/desktop/src-tauri/icons/128x128.png"
 APP_DIR="${XDG_DATA_HOME:-${HOME}/.local/share}/applications"
 DESKTOP_FILE="${APP_DIR}/vanta.desktop"
@@ -25,7 +25,7 @@ Icon=${ICON_PATH}
 Terminal=false
 Type=Application
 Categories=Utility;
-StartupWMClass=danzz-desktop
+StartupWMClass=vanta
 EOF
 
 if command -v update-desktop-database >/dev/null 2>&1; then
