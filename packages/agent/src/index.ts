@@ -53,7 +53,9 @@ export {
   type PolicyContext,
   type PolicyDecision,
   type PolicyEngineOptions,
-  type PolicyRiskLevel
+  type PolicyRiskLevel,
+  type SecurityProfile,
+  type ToolPolicyAction
 } from "./policy/policy-engine.js";
 export {
   NodeShellExecutor,

@@ -26,6 +26,16 @@
       "minimum": 30,
       "maximum": 100,
       "default": 80
+    },
+    "grid": {
+      "type": "boolean",
+      "default": false
+    },
+    "grid_step": {
+      "type": "integer",
+      "minimum": 50,
+      "maximum": 400,
+      "default": 100
     }
   },
   "additionalProperties": false

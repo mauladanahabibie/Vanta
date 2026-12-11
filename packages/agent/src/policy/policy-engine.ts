@@ -7,6 +7,8 @@ export type PolicyApprovalMode = "risk_based" | "always_ask" | "yolo";
 export type McpScope = "observe" | "interact" | "execute";
 export type PolicyRiskLevel = "observe" | "interact" | "execute";
 export type PolicyAction = "allow" | "require_approval" | "deny";
+export type SecurityProfile = "safe" | "read_only" | "full";
+export type ToolPolicyAction = "allow" | "ask" | "deny";
 
 export interface PolicyActiveWindow {
   title?: string;
@@ -55,6 +57,8 @@ export const TOOL_RISK_TIERS: Readonly<Record<string, PolicyRiskLevel>> = {
   "vision.ocr": "observe",
   "system.get_info": "observe",
   "task.get_status": "observe",
+  "clipboard.read": "observe",
+  "process.list": "observe",
 
   "computer.click": "interact",
   "computer.move_mouse": "interact",
@@ -65,8 +69,11 @@ export const TOOL_RISK_TIERS: Readonly<Record<string, PolicyRiskLevel>> = {
   "window.focus": "interact",
   "accessibility.click_element": "interact",
   "task.cancel": "interact",
+  "clipboard.write": "interact",
+  "desktop.notify": "interact",
 
   "process.launch": "execute",
+  "process.kill": "execute",
   "shell.execute": "execute"
 };
 
@@ -285,11 +292,61 @@ export class PolicyEngine {
       }
     }
 
+    const rawProfile = this.store.getSetting<string>("security_profile");
+    const securityProfile: SecurityProfile =
+      rawProfile === "read_only" || rawProfile === "full" ? rawProfile : "safe";
+    const rawToolPolicies = this.store.getSetting<Record<string, unknown>>("tool_policies");
+    const toolOverrideRaw =
+      rawToolPolicies && typeof rawToolPolicies === "object"
+        ? rawToolPolicies[ctx.toolName]
+        : undefined;
+    const toolOverride: ToolPolicyAction | undefined =
+      toolOverrideRaw === "allow" || toolOverrideRaw === "ask" || toolOverrideRaw === "deny"
+        ? toolOverrideRaw
+        : undefined;
+
+    if (toolOverride === "deny") {
+      return {
+        decision: "deny",
+        riskTier,
+        argsHash,
+        errorCode: "PERMISSION_DENIED",
+        reason: `Tool '${ctx.toolName}' is denied by per-tool policy`
+      };
+    }
+
+    if (securityProfile === "read_only" && riskTier !== "observe" && toolOverride !== "allow") {
+      return {
+        decision: "deny",
+        riskTier,
+        argsHash,
+        errorCode: "PERMISSION_DENIED",
+        reason: `Security profile 'read_only' blocks '${ctx.toolName}' (${riskTier} tier)`
+      };
+    }
+
     if (ctx.approvalId !== undefined) {
       return this.verifyApprovalGrant(ctx, riskTier, argsHash);
     }
 
-    const approvalReason = this.getApprovalReason(ctx, riskTier);
+    if (toolOverride === "allow") {
+      return {
+        decision: "allow",
+        riskTier,
+        argsHash,
+        reason: `Allowed by per-tool policy for '${ctx.toolName}'`
+      };
+    }
+
+    const effectiveCtx: PolicyContext =
+      securityProfile === "full" && toolOverride !== "ask"
+        ? { ...ctx, approvalMode: "yolo" }
+        : ctx;
+
+    const approvalReason =
+      toolOverride === "ask"
+        ? `Tool '${ctx.toolName}' requires approval under per-tool policy`
+        : this.getApprovalReason(effectiveCtx, riskTier);
     if (approvalReason !== null) {
       const pending = this.createPendingApproval({
         requestId: ctx.requestId,
@@ -316,7 +373,7 @@ export class PolicyEngine {
       decision: "allow",
       riskTier,
       argsHash,
-      reason: `Allowed under ${normalizeApprovalMode(ctx.approvalMode)} policy`
+      reason: `Allowed under ${normalizeApprovalMode(effectiveCtx.approvalMode)} policy`
     };
   }
 

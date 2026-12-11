@@ -9,6 +9,8 @@ import {
 const EXPECTED_TOOLS = [
   "accessibility.click_element",
   "accessibility.get_tree",
+  "clipboard.read",
+  "clipboard.write",
   "computer.click",
   "computer.drag",
   "computer.move_mouse",
@@ -16,7 +18,10 @@ const EXPECTED_TOOLS = [
   "computer.screenshot",
   "computer.scroll",
   "computer.type_text",
+  "desktop.notify",
+  "process.kill",
   "process.launch",
+  "process.list",
   "screen.list_displays",
   "shell.execute",
   "system.get_info",
@@ -28,7 +33,7 @@ const EXPECTED_TOOLS = [
 ];
 
 describe("@danzz/contracts schema validation", () => {
-  it("loads all 18 MVP tool schemas as Draft 2020-12", () => {
+  it("loads all 23 tool schemas as Draft 2020-12", () => {
     const schemas = listToolSchemas();
     expect(schemas.map((s) => s.name).sort()).toEqual(EXPECTED_TOOLS);
     for (const entry of schemas) {

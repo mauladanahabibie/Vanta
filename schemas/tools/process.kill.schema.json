@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "process.kill",
+  "type": "object",
+  "required": [
+    "pid"
+  ],
+  "properties": {
+    "pid": {
+      "type": "integer",
+      "minimum": 2
+    },
+    "force": {
+      "type": "boolean",
+      "default": false
+    }
+  },
+  "additionalProperties": false
+}

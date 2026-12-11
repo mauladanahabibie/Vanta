@@ -101,13 +101,13 @@ describe("mcp-server adapter and CLI", () => {
     expect(() => parseCliArgs(["--gateway", "ftp://127.0.0.1:17890"])).toThrow();
   });
 
-  it("lists all 18 tools, allows computer.screenshot, blocks shell.execute by default, and records audit logs", async () => {
+  it("lists all 23 tools, allows computer.screenshot, blocks shell.execute by default, and records audit logs", async () => {
     const h = await createMcpHarness();
 
     const listed = await h.client.listTools();
     const expectedNames = listToolSchemas().map((t) => t.name).sort();
     expect(listed.tools.map((t) => t.name).sort()).toEqual(expectedNames);
-    expect(listed.tools).toHaveLength(18);
+    expect(listed.tools).toHaveLength(23);
 
     const shotRes = await h.client.callTool({
       name: "computer.screenshot",
@@ -289,7 +289,7 @@ describe("mcp-server adapter and CLI", () => {
     });
 
     const listed = await client.listTools();
-    expect(listed.tools).toHaveLength(20);
+    expect(listed.tools).toHaveLength(25);
     expect(listed.tools.some((t) => t.name === "runtime.get_mode")).toBe(true);
     expect(listed.tools.some((t) => t.name === "runtime.set_mode")).toBe(true);
 

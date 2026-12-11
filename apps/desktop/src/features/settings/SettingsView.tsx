@@ -42,6 +42,7 @@ export function SettingsView({
   const [loadError, setLoadError] = useState("");
 
   const [approvalMode, setApprovalMode] = useState<ApprovalMode | "always_ask">("risk_based");
+  const [securityProfile, setSecurityProfile] = useState<"safe" | "read_only" | "full">("safe");
   const [saving, setSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState("");
   const [saveError, setSaveError] = useState("");
@@ -67,6 +68,13 @@ export function SettingsView({
       const data = await client.getSettings();
       setBlockedApps(Array.isArray(data.blocked_apps) ? data.blocked_apps : []);
       setAllowedDisplays(Array.isArray(data.allowed_displays) ? data.allowed_displays : []);
+      if (
+        data.security_profile === "read_only" ||
+        data.security_profile === "full" ||
+        data.security_profile === "safe"
+      ) {
+        setSecurityProfile(data.security_profile);
+      }
       if (data.approval_mode) {
         const mode = data.approval_mode as ApprovalMode | "always_ask";
         setApprovalMode(mode);
@@ -126,6 +134,7 @@ export function SettingsView({
     try {
       await client.updateSettings({
         approval_mode: approvalMode,
+        security_profile: securityProfile,
         theme
       });
       onDefaultApprovalModeChange(approvalMode);
@@ -310,6 +319,24 @@ export function SettingsView({
 
             {loadState === "ready" ? (
               <form className="stack-sm" onSubmit={(e) => void handleSavePreferences(e)}>
+                <div className="field">
+                  <label className="field-label" htmlFor="settings-security-profile">
+                    Security profile preset
+                  </label>
+                  <select
+                    id="settings-security-profile"
+                    className="select"
+                    value={securityProfile}
+                    onChange={(e) =>
+                      setSecurityProfile(e.target.value as "safe" | "read_only" | "full")
+                    }
+                  >
+                    <option value="safe">Safe (Default: risk-based approval)</option>
+                    <option value="read_only">Read-Only (Observe tools only; blocks clicks/shell)</option>
+                    <option value="full">Full Access (Auto-approve non-blocked tools)</option>
+                  </select>
+                </div>
+
                 <div className="field">
                   <label className="field-label" htmlFor="settings-approval-mode">
                     Default approval mode

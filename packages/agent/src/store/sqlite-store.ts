@@ -12,6 +12,8 @@ export const ALLOWED_SETTING_KEYS = [
   "model",
   "approval_mode",
   "direct_actions_approval_mode",
+  "security_profile",
+  "tool_policies",
   "theme",
   "mcp_scopes",
   "external_agent_mode",

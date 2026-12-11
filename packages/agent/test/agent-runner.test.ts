@@ -313,7 +313,7 @@ describe("OpenAICompatProvider", () => {
     expect(seenAuthHeaders[0]).toBe("Bearer sk-first-secret");
     expect(chatRes.finish_reason).toBe("tool_calls");
     expect(chatRes.tool_calls?.[0]?.function.name).toBe("computer.click");
-    expect((seenBodies[0]!.tools as unknown[]).length).toBe(18);
+    expect((seenBodies[0]!.tools as unknown[]).length).toBe(23);
 
     // Rotate secret dynamically and confirm provider uses new key and redacts errors.
     await secrets.setSecret("llm_api_key", "sk-bad");

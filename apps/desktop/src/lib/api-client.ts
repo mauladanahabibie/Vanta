@@ -100,6 +100,8 @@ export interface SafeSettingsPayload {
   theme?: string;
   mcp_scopes?: string[];
   external_agent_mode?: "auto" | "approve";
+  security_profile?: "safe" | "read_only" | "full";
+  tool_policies?: Record<string, "allow" | "ask" | "deny">;
   blocked_apps?: string[];
   allowed_displays?: string[];
   has_api_key: boolean;
@@ -110,6 +112,8 @@ export interface UpdateSettingsPayload {
   model?: string;
   approval_mode?: ApprovalMode | "always_ask";
   direct_actions_approval_mode?: ApprovalMode | "always_ask";
+  security_profile?: "safe" | "read_only" | "full";
+  tool_policies?: Record<string, "allow" | "ask" | "deny">;
   theme?: "light" | "dark";
   mcp_scopes?: Array<"observe" | "interact" | "execute">;
   external_agent_mode?: "auto" | "approve";

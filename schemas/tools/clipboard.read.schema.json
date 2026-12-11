@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "clipboard.read",
+  "type": "object",
+  "properties": {
+    "max_length": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65536,
+      "default": 16384
+    }
+  },
+  "additionalProperties": false
+}

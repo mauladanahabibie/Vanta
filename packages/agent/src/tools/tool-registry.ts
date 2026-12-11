@@ -17,6 +17,14 @@ import {
 } from "@danzz/runtime-client";
 import { EphemeralScreenshotStore } from "@danzz/vision";
 import {
+  applyCoordinateGridOverlay,
+  killSystemProcess,
+  listSystemProcesses,
+  readSystemClipboard,
+  sendDesktopNotification,
+  writeSystemClipboard
+} from "./system-tools.js";
+import {
   PolicyEngine,
   hashArgs,
   type McpScope,
@@ -489,6 +497,17 @@ export class ToolRegistry {
           throw err;
         }
       }
+      let gridApplied = false;
+      let gridStep: number | undefined;
+      if (args.grid === true) {
+        const overlaid = await applyCoordinateGridOverlay(
+          capture,
+          typeof args.grid_step === "number" ? args.grid_step : 100
+        );
+        capture = overlaid.capture;
+        gridApplied = overlaid.grid_applied;
+        gridStep = overlaid.grid_step;
+      }
       const stored = this.screenshotStore.put(capture);
       const displays = await this.runtime.getDisplays().catch(() => []);
       const matchedDisplay =
@@ -506,6 +525,7 @@ export class ToolRegistry {
               display_bounds: matchedDisplay.bounds
             }
           : {}),
+        ...(args.grid === true ? { grid_applied: gridApplied, grid_step: gridStep } : {}),
         screenshot_id: stored.screenshot_id,
         image_hash: stored.imageHash
       };
@@ -725,6 +745,33 @@ export class ToolRegistry {
         cwd: args.cwd as string | undefined,
         timeout_ms: args.timeout_ms as number | undefined
       })
+    );
+
+    this.handlers.set("clipboard.read", (args) =>
+      readSystemClipboard(typeof args.max_length === "number" ? args.max_length : 16_384)
+    );
+
+    this.handlers.set("clipboard.write", (args) =>
+      writeSystemClipboard(args.text as string)
+    );
+
+    this.handlers.set("process.list", (args) =>
+      listSystemProcesses(
+        typeof args.filter === "string" ? args.filter : undefined,
+        typeof args.limit === "number" ? args.limit : 50
+      )
+    );
+
+    this.handlers.set("process.kill", async (args) =>
+      killSystemProcess(args.pid as number, args.force === true)
+    );
+
+    this.handlers.set("desktop.notify", (args) =>
+      sendDesktopNotification(
+        args.title as string,
+        args.body as string,
+        (args.urgency as "low" | "normal" | "critical" | undefined) ?? "normal"
+      )
     );
   }
 

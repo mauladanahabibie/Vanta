@@ -339,6 +339,34 @@ function validateSettingEntry(key: AllowedSettingKey, value: unknown): void {
     }
     return;
   }
+  if (key === "tool_policies") {
+    if (!isPlainObject(value)) {
+      throw new HttpError(400, "INVALID_ARGUMENT", "tool_policies must be a JSON object");
+    }
+    for (const [toolKey, policyVal] of Object.entries(value)) {
+      if (
+        typeof toolKey !== "string" ||
+        (policyVal !== "allow" && policyVal !== "ask" && policyVal !== "deny")
+      ) {
+        throw new HttpError(
+          400,
+          "INVALID_ARGUMENT",
+          `tool_policies['${toolKey}'] must be 'allow', 'ask', or 'deny'`
+        );
+      }
+    }
+    return;
+  }
+  if (key === "security_profile") {
+    if (value !== "safe" && value !== "read_only" && value !== "full") {
+      throw new HttpError(
+        400,
+        "INVALID_ARGUMENT",
+        "security_profile must be 'safe', 'read_only', or 'full'"
+      );
+    }
+    return;
+  }
   if (typeof value !== "string") {
     throw new HttpError(
       400,
@@ -1076,6 +1104,254 @@ export function createAgentServer(
           filterVisibleWindows(windows, blockedApps),
           allowedDisplays
         )
+      });
+      return;
+    }
+
+    if (method === "POST" && subPath === "/mcp") {
+      const rpc = await readJsonBody(req, maxBodyBytes);
+      const id = rpc.id ?? null;
+      const rpcMethod = typeof rpc.method === "string" ? rpc.method : "";
+      const params = isPlainObject(rpc.params) ? rpc.params : {};
+
+      if (rpcMethod === "notifications/initialized") {
+        res.statusCode = 202;
+        res.end();
+        return;
+      }
+
+      if (rpcMethod === "initialize") {
+        sendJson(res, 200, {
+          jsonrpc: "2.0",
+          id,
+          result: {
+            protocolVersion: "2024-11-05",
+            capabilities: { tools: {} },
+            serverInfo: { name: "vanta", version: "0.1.0" }
+          }
+        });
+        return;
+      }
+
+      if (rpcMethod === "ping") {
+        sendJson(res, 200, { jsonrpc: "2.0", id, result: {} });
+        return;
+      }
+
+      if (rpcMethod === "tools/list") {
+        const securityProfile = deps.store.getSetting<string>("security_profile") ?? "safe";
+        const toolPolicies =
+          deps.store.getSetting<Record<string, string>>("tool_policies") ?? {};
+        const coreTools = deps.registry
+          .listTools()
+          .filter((entry) => {
+            const override = toolPolicies[entry.name];
+            if (override === "deny") return false;
+            if (securityProfile === "read_only" && entry.riskTier !== "observe" && override !== "allow") {
+              return false;
+            }
+            return true;
+          })
+          .map((entry) => {
+            const { $schema: _s, title: _t, ...rest } = entry.schema;
+            return {
+              name: entry.name,
+              description: `${entry.name} (risk tier: ${entry.riskTier})`,
+              inputSchema: { ...rest, type: "object" }
+            };
+          });
+        const extraTools = [
+          {
+            name: "runtime.get_mode",
+            description: "Get active Vanta runtime mode ('host' or 'virtual') (risk tier: observe)",
+            inputSchema: { type: "object", properties: {}, additionalProperties: false }
+          },
+          ...(securityProfile !== "read_only"
+            ? [
+                {
+                  name: "runtime.set_mode",
+                  description:
+                    "Switch Vanta between 'host' and isolated 'virtual' desktop mode (risk tier: interact)",
+                  inputSchema: {
+                    type: "object",
+                    required: ["mode"],
+                    properties: {
+                      mode: { type: "string", enum: ["host", "virtual"] },
+                      width: { type: "integer", minimum: 640, maximum: 3840 },
+                      height: { type: "integer", minimum: 480, maximum: 2160 }
+                    },
+                    additionalProperties: false
+                  }
+                }
+              ]
+            : [])
+        ];
+        sendJson(res, 200, {
+          jsonrpc: "2.0",
+          id,
+          result: { tools: [...coreTools, ...extraTools] }
+        });
+        return;
+      }
+
+      if (rpcMethod === "tools/call") {
+        const toolName = typeof params.name === "string" ? params.name : "";
+        const toolArgs = isPlainObject(params.arguments) ? params.arguments : {};
+        const meta = isPlainObject(params._meta) ? params._meta : {};
+        const approvalId = typeof meta.approval_id === "string" ? meta.approval_id : undefined;
+
+        if (toolName === "runtime.get_mode") {
+          const data = deps.runtimeModeController
+            ? { ...deps.runtimeModeController.getModeStatus(), supported: true }
+            : { mode: "host", supported: false };
+          sendJson(res, 200, {
+            jsonrpc: "2.0",
+            id,
+            result: {
+              content: [{ type: "text", text: JSON.stringify({ success: true, data }) }]
+            }
+          });
+          return;
+        }
+
+        if (toolName === "runtime.set_mode") {
+          if (!deps.runtimeModeController) {
+            sendJson(res, 200, {
+              jsonrpc: "2.0",
+              id,
+              result: {
+                isError: true,
+                content: [
+                  {
+                    type: "text",
+                    text: JSON.stringify({
+                      success: false,
+                      error: {
+                        code: "CAPABILITY_UNAVAILABLE",
+                        message: "Virtual Desktop switching is not available on this server"
+                      }
+                    })
+                  }
+                ]
+              }
+            });
+            return;
+          }
+          const targetMode = toolArgs.mode;
+          if (targetMode !== "host" && targetMode !== "virtual") {
+            sendJson(res, 200, {
+              jsonrpc: "2.0",
+              id,
+              result: {
+                isError: true,
+                content: [
+                  {
+                    type: "text",
+                    text: JSON.stringify({
+                      success: false,
+                      error: { code: "INVALID_ARGUMENT", message: "mode must be 'host' or 'virtual'" }
+                    })
+                  }
+                ]
+              }
+            });
+            return;
+          }
+          const next = await deps.runtimeModeController.setMode(targetMode, {
+            width: typeof toolArgs.width === "number" ? toolArgs.width : undefined,
+            height: typeof toolArgs.height === "number" ? toolArgs.height : undefined
+          });
+          sendJson(res, 200, {
+            jsonrpc: "2.0",
+            id,
+            result: {
+              content: [
+                { type: "text", text: JSON.stringify({ success: true, data: { ...next, supported: true } }) }
+              ]
+            }
+          });
+          return;
+        }
+
+        const savedDirectMode =
+          (deps.store.getSetting<string>("direct_actions_approval_mode") ??
+            "risk_based") as ApprovalMode;
+        const result = await deps.registry.execute(toolName, toolArgs, {
+          caller: "internal",
+          approvalId,
+          approvalMode: savedDirectMode
+        });
+
+        if (
+          !result.success &&
+          result.error?.code === "APPROVAL_REQUIRED" &&
+          isPlainObject(result.data) &&
+          typeof result.data.approval_id === "string"
+        ) {
+          deps.eventBus.emit("approval.required", {
+            approval_id: result.data.approval_id,
+            tool: toolName,
+            arguments: toolArgs,
+            args_hash: typeof result.data.args_hash === "string" ? result.data.args_hash : "",
+            expires_at: typeof result.data.expires_at === "string" ? result.data.expires_at : "",
+            reason: result.error.message
+          });
+        }
+
+        if (result.success) {
+          deps.eventBus.emit("agent.tool_call", {
+            tool: toolName,
+            arguments: toolArgs,
+            caller: "mcp-http"
+          });
+        }
+
+        if (!result.success) {
+          sendJson(res, 200, {
+            jsonrpc: "2.0",
+            id,
+            result: {
+              isError: true,
+              content: [{ type: "text", text: JSON.stringify(result) }]
+            }
+          });
+          return;
+        }
+
+        if (
+          toolName === "computer.screenshot" &&
+          isPlainObject(result.data) &&
+          typeof result.data.image_data === "string" &&
+          typeof result.data.mime_type === "string"
+        ) {
+          const { image_data: imageData, mime_type: mimeType, ...metaData } = result.data;
+          sendJson(res, 200, {
+            jsonrpc: "2.0",
+            id,
+            result: {
+              content: [
+                { type: "text", text: JSON.stringify({ ...result, data: metaData }) },
+                { type: "image", data: imageData, mimeType }
+              ]
+            }
+          });
+          return;
+        }
+
+        sendJson(res, 200, {
+          jsonrpc: "2.0",
+          id,
+          result: {
+            content: [{ type: "text", text: JSON.stringify(result) }]
+          }
+        });
+        return;
+      }
+
+      sendJson(res, 200, {
+        jsonrpc: "2.0",
+        id,
+        error: { code: -32601, message: `Method not found: ${rpcMethod}` }
       });
       return;
     }

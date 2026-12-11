@@ -13,10 +13,10 @@ Vanta is a local-first desktop automation gateway and operator workbench for AI 
 
 ## What Vanta Does
 
-- **Observe the desktop safely**: Full-resolution verification screenshots (`POST /api/v1/screenshots`), live MJPEG desktop streaming up to 60 FPS (`GET /api/v1/stream`), AT-SPI2 accessibility tree inspection, and Tesseract OCR.
-- **Control desktop input with policy enforcement**: Pointer click/move/scroll/drag (with automatic display-local coordinate translation when `display_id` is passed), keyboard typing, key chords, app launch, and shell execution.
+- **Observe the desktop safely**: Full-resolution verification screenshots (`POST /api/v1/screenshots`) with optional labeled coordinate grid overlay (`grid: true`, `grid_step`), live MJPEG desktop streaming up to 60 FPS (`GET /api/v1/stream`), AT-SPI2 / Windows UIA accessibility tree inspection, and Tesseract OCR.
+- **Control desktop input with policy enforcement**: Pointer click/move/scroll/drag (with automatic display-local coordinate translation when `display_id` is passed), keyboard typing, key chords, clipboard read/write, process list/launch/kill, desktop notifications, and shell execution (23 schema-validated core tools + 2 runtime mode tools).
 - **Keep the human in control**:
-  - Separate approval policies for **Autonomous Tasks** (`POST /tasks`) and **Direct External Actions** (`POST /actions`), including optional YOLO mode per surface.
+  - **Security Profile Presets** (`read_only`, `safe`, `full`) and **per-tool overrides** (`allow`, `ask`, `deny`) plus separate approval policies for **Autonomous Tasks** (`POST /tasks`) and **Direct External Actions** (`POST /actions`).
   - SHA-256 argument-bound approvals with 5-minute TTL, desktop notifications (`notify-send`), and a one-click **Emergency Stop All Tasks** action in the system tray.
   - **Privacy & Excluded Apps**: Block AI agents from seeing, listing, clicking, typing into, or launching selected apps (masked solid black in screenshots and live streams, enforced even in YOLO mode).
   - **Per-Monitor Access Control**: Restrict agent observation and clicks to specific monitors (`allowed_displays`) and reset GNOME portal share tokens from Settings.
@@ -29,7 +29,7 @@ Vanta is a local-first desktop automation gateway and operator workbench for AI 
 ## Architecture
 
 - `runtimes/linux/`: Rust workspace (`danzz-runtime-proto` and `danzz-runtime-linux`). Interactive session daemon for Linux Wayland (`GNOME`, `KDE Plasma`, `Hyprland`, and other XDG Portal compositors) using `ScreenCast` + `RemoteDesktop` portals (`ashpd`), PipeWire frame capture with JPEG downscaling and pixel redaction, AT-SPI2 + XWayland (`wmctrl`) window listing, and Unix Domain Socket RPC (`0600`, `SO_PEERCRED` peer UID verification).
-- `schemas/`: JSON Schema Draft 2020-12 definitions for all 18 desktop tools, capabilities, and WebSocket event envelopes.
+- `schemas/`: JSON Schema Draft 2020-12 definitions for all 23 core desktop/system tools, capabilities, and WebSocket event envelopes.
 - `packages/contracts`: Shared TypeScript contracts and `Ajv2020` schema validation.
 - `packages/runtime-client`: `UdsDesktopRuntime` (with RPC ping heartbeat and auto-recovery watchdog), `VirtualDesktopRuntime` (headless Mutter + Xwayland isolated display), `SwitchableDesktopRuntime`, `WindowsDesktopRuntime` (Win32 `SendInput`, multi-monitor GDI+ capture, UI Automation), and `FakeDesktopRuntime`.
 - `packages/vision`: `EphemeralScreenshotStore` (in-memory ring buffer, never written to disk by default), `TesseractOcrEngine`, and untrusted observation wrapping.
@@ -166,7 +166,8 @@ Restart your agent/IDE after installing, and make sure the **Vanta desktop app**
 
 Passing `--gateway http://127.0.0.1:17890` connects MCP calls through Vanta's local gateway (auto-reading `~/.local/share/danzz-computer/auth.token` or `VANTA_TOKEN`) instead of opening a separate UDS connection:
 
-- Exposes all **18 core desktop tools** plus `runtime.get_mode` and `runtime.set_mode` (`host` / `virtual` switching).
+- Exposes all **23 core desktop/system tools** (including `clipboard.read`, `clipboard.write`, `process.list`, `process.kill`, `desktop.notify`) plus `runtime.get_mode` and `runtime.set_mode` (`host` / `virtual` switching).
+- Also available directly over **Streamable HTTP MCP** at `POST /api/v1/mcp` (local or over Tailscale Serve with `Authorization: Bearer <TOKEN>`) for remote MCP clients and web agents.
 - Returns `computer.screenshot` directly as a native MCP `image` content block alongside coordinate metadata.
 - Respects Vanta Workbench settings: **Virtual Desktop Mode**, `blocked_apps`, `allowed_displays`, approval popups / Direct YOLO, and Activity logs.
 - Advertises tool schemas immediately at IDE startup even before Vanta is opened (and returns a clear `RUNTIME_DISCONNECTED` hint if Vanta is closed when called).
@@ -247,7 +248,8 @@ All `/api/v1/*` endpoints (except `GET /health`) require `Authorization: Bearer 
 - `GET /api/v1/runtime/mode` and `POST /api/v1/runtime/mode` - Check or switch between `host` and isolated `virtual` desktop mode
 - `GET /api/v1/displays` and `GET /api/v1/windows` - Active monitors and visible windows
 - `GET /api/v1/stream?display_id=<id>&fps=5&max_width=1280&quality=70` - Live MJPEG stream (`1-60` FPS)
-- `POST /api/v1/screenshots` - Full-resolution verification capture with `display_origin`
+- `POST /api/v1/mcp` - Streamable HTTP MCP JSON-RPC endpoint (`initialize`, `tools/list`, `tools/call`) with dynamic policy filtering
+- `POST /api/v1/screenshots` - Full-resolution verification capture with `display_origin` and optional `grid: true` coordinate overlay
 - `POST /api/v1/actions` - Direct tool execution (`computer.click`, `computer.type_text`, `a11y.get_tree`, etc.)
 - `POST /api/v1/tasks` - Autonomous multi-step task execution
 - `POST /api/v1/emergency-stop` - Immediately cancel all active tasks

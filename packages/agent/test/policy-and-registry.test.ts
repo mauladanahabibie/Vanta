@@ -480,7 +480,7 @@ describe("ToolRegistry end-to-end", () => {
     });
 
     const expectedTools = listToolSchemas().map((s) => s.name).sort();
-    expect(expectedTools).toHaveLength(18);
+    expect(expectedTools).toHaveLength(23);
     expect(registry.listTools().map((t) => t.name).sort()).toEqual(expectedTools);
 
     // Invalid schema args -> INVALID_ARGUMENT
@@ -804,6 +804,62 @@ describe("SqliteStore.getToolCall", () => {
       expect(byCorr?.id).toBe(recorded.id);
 
       expect(store.getToolCall("call_nonexistent")).toBeNull();
+    } finally {
+      store.close();
+    }
+  });
+
+  it("enforces security_profile presets and per-tool allow/ask/deny overrides", () => {
+    const store = new SqliteStore(":memory:");
+    try {
+      const policy = new PolicyEngine(store);
+
+      // read_only blocks interact/execute while allowing observe
+      store.setSetting("security_profile", "read_only");
+      expect(
+        policy.evaluate({ toolName: "computer.screenshot", args: {}, caller: "internal" }).decision
+      ).toBe("allow");
+      expect(
+        policy.evaluate({
+          toolName: "computer.click",
+          args: { x: 10, y: 10 },
+          caller: "internal"
+        }).decision
+      ).toBe("deny");
+
+      // Per-tool allow overrides read_only for a specific tool, while deny always wins
+      store.setSetting("tool_policies", {
+        "desktop.notify": "allow",
+        "computer.screenshot": "deny"
+      });
+      expect(
+        policy.evaluate({
+          toolName: "desktop.notify",
+          args: { title: "Hi", body: "Done" },
+          caller: "internal"
+        }).decision
+      ).toBe("allow");
+      expect(
+        policy.evaluate({ toolName: "computer.screenshot", args: {}, caller: "internal" }).decision
+      ).toBe("deny");
+
+      // full profile auto-approves execute tools unless per-tool ask is set
+      store.setSetting("security_profile", "full");
+      store.setSetting("tool_policies", { "process.kill": "ask" });
+      expect(
+        policy.evaluate({
+          toolName: "shell.execute",
+          args: { command: "echo ok" },
+          caller: "internal"
+        }).decision
+      ).toBe("allow");
+      expect(
+        policy.evaluate({
+          toolName: "process.kill",
+          args: { pid: 99999 },
+          caller: "internal"
+        }).decision
+      ).toBe("require_approval");
     } finally {
       store.close();
     }

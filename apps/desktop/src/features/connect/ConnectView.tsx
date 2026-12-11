@@ -398,6 +398,21 @@ export function ConnectView({
           )
         },
         {
+          id: "mcp-http",
+          title: "Remote HTTP MCP Endpoint (Streamable HTTP)",
+          note: "For remote MCP clients or web agents over Tailscale Serve (or localhost). Requires Bearer token header.",
+          content: JSON.stringify(
+            {
+              mcpUrl: `${activeApiBase}/mcp`,
+              headers: {
+                Authorization: `Bearer ${displayToken}`
+              }
+            },
+            null,
+            2
+          )
+        },
+        {
           id: "mcp-tailscale",
           title: "Remote MCP via SSH over Tailscale (JSON)",
           note: `For an external agent on another device in the same Tailnet. Tunnel alternative: ssh -N -L ${info.port}:127.0.0.1:${info.port} ${sshTarget}`,

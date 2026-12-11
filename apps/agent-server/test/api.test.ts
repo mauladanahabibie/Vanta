@@ -433,7 +433,7 @@ describe("agent-server auth and REST/WS API", () => {
     const toolsRes = await fetch(`${h.baseUrl}/tools`, { headers });
     expect(toolsRes.status).toBe(200);
     const toolsJson = (await toolsRes.json()) as { tools: Array<{ name: string }> };
-    expect(toolsJson.tools).toHaveLength(18);
+    expect(toolsJson.tools).toHaveLength(23);
 
     // Screenshot capture + eviction -> 404 NOT_FOUND
     const shot1Res = await fetch(`${h.baseUrl}/screenshots`, {
@@ -1552,5 +1552,71 @@ describe("agent-server auth and REST/WS API", () => {
     expect(clickDenied.status).toBe(403);
     const clickJson = (await clickDenied.json()) as { error: { code: string } };
     expect(clickJson.error.code).toBe("PERMISSION_DENIED");
+  });
+
+  it("serves Streamable HTTP MCP on POST /api/v1/mcp and respects security_profile + tool_policies", async () => {
+    const h = await createTestServerHarness();
+    const headers = {
+      Authorization: `Bearer ${h.token}`,
+      "Content-Type": "application/json"
+    };
+
+    const initRes = await fetch(`${h.baseUrl}/mcp`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} })
+    });
+    expect(initRes.status).toBe(200);
+    const initJson = (await initRes.json()) as { result: { serverInfo: { name: string } } };
+    expect(initJson.result.serverInfo.name).toBe("vanta");
+
+    const listAllRes = await fetch(`${h.baseUrl}/mcp`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} })
+    });
+    const listAllJson = (await listAllRes.json()) as { result: { tools: Array<{ name: string }> } };
+    expect(listAllJson.result.tools).toHaveLength(25);
+
+    // Switch to read_only + deny process.list -> tools/list dynamically hides interact/execute + denied tools
+    const putRes = await fetch(`${h.baseUrl}/settings`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({
+        security_profile: "read_only",
+        tool_policies: { "process.list": "deny" }
+      })
+    });
+    expect(putRes.status).toBe(200);
+
+    const listFilteredRes = await fetch(`${h.baseUrl}/mcp`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/list", params: {} })
+    });
+    const listFilteredJson = (await listFilteredRes.json()) as {
+      result: { tools: Array<{ name: string }> };
+    };
+    const filteredNames = listFilteredJson.result.tools.map((t) => t.name);
+    expect(filteredNames).toContain("computer.screenshot");
+    expect(filteredNames).not.toContain("computer.click");
+    expect(filteredNames).not.toContain("process.list");
+
+    // Calling computer.screenshot over HTTP MCP returns native MCP image content block
+    const shotRes = await fetch(`${h.baseUrl}/mcp`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 4,
+        method: "tools/call",
+        params: { name: "computer.screenshot", arguments: {} }
+      })
+    });
+    const shotJson = (await shotRes.json()) as {
+      result: { isError?: boolean; content: Array<{ type: string }> };
+    };
+    expect(shotJson.result.isError).not.toBe(true);
+    expect(shotJson.result.content.some((c) => c.type === "image")).toBe(true);
   });
 });
