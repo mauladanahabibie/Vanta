@@ -109,7 +109,7 @@ export function createDanzzMcpServer(
 
   const server = new Server(
     {
-      name: opts.name ?? "danzz-computer",
+      name: opts.name ?? "vanta",
       version: opts.version ?? "0.1.0"
     },
     {

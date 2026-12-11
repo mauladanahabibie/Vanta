@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { UdsDesktopRuntime } from "@danzz/runtime-client";
+import { UdsDesktopRuntime, WindowsDesktopRuntime } from "@danzz/runtime-client";
 import { EphemeralScreenshotStore, TesseractOcrEngine } from "@danzz/vision";
 import {
   PolicyEngine,
@@ -128,7 +128,10 @@ async function main(): Promise<void> {
 
   const store = new SqliteStore(opts.dbPath);
   const policy = new PolicyEngine(store);
-  const runtime = new UdsDesktopRuntime({ socketPath: opts.socketPath });
+  const runtime =
+    process.platform === "win32"
+      ? new WindowsDesktopRuntime()
+      : new UdsDesktopRuntime({ socketPath: opts.socketPath });
   const screenshotStore = new EphemeralScreenshotStore();
   const ocrEngine = new TesseractOcrEngine();
   const registry = new ToolRegistry({
@@ -170,7 +173,7 @@ const isEntrypoint =
 
 if (isEntrypoint) {
   main().catch((err) => {
-    console.error("[danzz-computer-mcp] fatal:", err);
+    console.error("[vanta-mcp] fatal:", err);
     process.exit(1);
   });
 }

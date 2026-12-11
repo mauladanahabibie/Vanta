@@ -305,6 +305,52 @@ async fn live_backend_from_probe_wires_gnome_wayland_and_validates_inputs() {
 }
 
 #[tokio::test]
+async fn live_backend_from_probe_enables_portal_backend_on_kde_and_hyprland_wayland() {
+    let kde_probe = SessionProbe {
+        session: LinuxSession::OtherWayland,
+        portal_available: true,
+        atspi_available: true,
+        desktop: "KDE".to_string(),
+        session_type: "wayland".to_string(),
+    };
+    let kde_backend = live_backend_from_probe(kde_probe);
+    let kde_info = kde_backend.get_info().await.unwrap();
+    assert_eq!(kde_info.desktop, "KDE");
+    assert!(kde_info.capabilities.screen_capture);
+    assert!(kde_info.capabilities.mouse_input);
+    // Live portal backend validates empty command as InvalidArgument (fallback returns CapabilityUnavailable).
+    let kde_err = kde_backend
+        .launch_app(LaunchAppParams {
+            command: " ".into(),
+            args: vec![],
+            cwd: None,
+            env: None,
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(kde_err.code, ErrorCode::InvalidArgument);
+
+    let hypr_probe = SessionProbe {
+        session: LinuxSession::HyprlandWayland,
+        portal_available: true,
+        atspi_available: false,
+        desktop: "Hyprland".to_string(),
+        session_type: "wayland".to_string(),
+    };
+    let hypr_backend = live_backend_from_probe(hypr_probe);
+    let hypr_err = hypr_backend
+        .launch_app(LaunchAppParams {
+            command: "".into(),
+            args: vec![],
+            cwd: None,
+            env: None,
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(hypr_err.code, ErrorCode::InvalidArgument);
+}
+
+#[tokio::test]
 async fn pipewire_stream_error_after_prior_frame_surfaces_error_instead_of_stale_frame() {
     let shared = Arc::new(SharedFrameState::new());
     let handle = PipeWireStreamHandle::from_shared(Arc::clone(&shared));

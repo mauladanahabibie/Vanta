@@ -1,6 +1,15 @@
 # Vanta
 
-Vanta is a local-first desktop automation gateway and operator workbench for AI agents. It connects a native Linux desktop runtime (GNOME Wayland via XDG Portals, PipeWire, AT-SPI2, and XWayland) with an OpenAI-compatible + CLI-backed autonomous agent runner, a local REST/WebSocket/MJPEG API, an MCP STDIO server, and a Tauri 2 + React desktop UI.
+Vanta is a local-first desktop automation gateway and operator workbench for AI agents. It connects native desktop runtimes (Linux Wayland via XDG Portals, PipeWire, AT-SPI2, and XWayland; plus Windows 10/11 via Win32 `SendInput`, GDI+ screen capture, and UI Automation) with an OpenAI-compatible + CLI-backed autonomous agent runner, a local REST/WebSocket/MJPEG API, an MCP STDIO server, and a Tauri 2 + React desktop UI.
+
+## Platform Support
+
+| Platform / Desktop | Host Control & Capture | Isolated Virtual Desktop | Credential Store | Notes |
+| --- | --- | --- | --- | --- |
+| **Linux (GNOME Wayland: Fedora, Debian, Ubuntu, Arch)** | Full | Full (headless Mutter) | OS Keyring (`secret-tool`) | Primary tested desktop target (Tauri UI + native Rust runtime) |
+| **Linux (KDE Plasma / Hyprland / Other Wayland)** | Portal-backed (ScreenCast + RemoteDesktop + AT-SPI2) | Requires `mutter` + `Xwayland` | OS Keyring (`secret-tool`) | Requires `xdg-desktop-portal-kde` / `xdg-desktop-portal-hyprland` |
+| **Windows 10 / 11** | Full (`WindowsDesktopRuntime`: Win32 + GDI+ + UI Automation) | Not applicable | Windows DPAPI (`CurrentUser`) | Gateway + MCP + REST/MJPEG run natively via Node.js |
+| **Linux X11 / macOS** | Roadmap | Roadmap | Roadmap | Architecture is abstracted via `DesktopRuntime` |
 
 ## What Vanta Does
 
@@ -22,7 +31,7 @@ Vanta is a local-first desktop automation gateway and operator workbench for AI 
 - `runtimes/linux/`: Rust workspace (`danzz-runtime-proto` and `danzz-runtime-linux`). Interactive session daemon for GNOME Wayland `ScreenCast` + `RemoteDesktop` portals (`ashpd`), PipeWire frame capture with JPEG downscaling and pixel redaction, AT-SPI2 + XWayland (`wmctrl`) window listing, and Unix Domain Socket RPC (`0600`, `SO_PEERCRED` peer UID verification).
 - `schemas/`: JSON Schema Draft 2020-12 definitions for all 18 desktop tools, capabilities, and WebSocket event envelopes.
 - `packages/contracts`: Shared TypeScript contracts and `Ajv2020` schema validation.
-- `packages/runtime-client`: `UdsDesktopRuntime` (with RPC ping heartbeat and auto-recovery watchdog), `VirtualDesktopRuntime` (headless Mutter + Xwayland isolated display), `SwitchableDesktopRuntime`, and `FakeDesktopRuntime`.
+- `packages/runtime-client`: `UdsDesktopRuntime` (with RPC ping heartbeat and auto-recovery watchdog), `VirtualDesktopRuntime` (headless Mutter + Xwayland isolated display), `SwitchableDesktopRuntime`, `WindowsDesktopRuntime` (Win32 `SendInput`, multi-monitor GDI+ capture, UI Automation), and `FakeDesktopRuntime`.
 - `packages/vision`: `EphemeralScreenshotStore` (in-memory ring buffer, never written to disk by default), `TesseractOcrEngine`, and untrusted observation wrapping.
 - `packages/agent`: `SqliteStore` (`node:sqlite`), `LibsecretStore` (OS Secret Service via `secret-tool`), `PolicyEngine`, `PrivacyGuard`, `ToolRegistry`, `OpenAICompatProvider`, `OpenCodeHopProvider`, `EventBus`, and `AgentRunner`.
 - `apps/agent-server`: Local HTTP/WS/MJPEG gateway (`127.0.0.1:17890` by default) with per-install `0600` bearer token authentication, RPC health probe (`/api/v1/health/rpc`), runtime mode switching (`/api/v1/runtime/mode`), and emergency stop (`/api/v1/emergency-stop`).
@@ -39,13 +48,16 @@ Vanta is a local-first desktop automation gateway and operator workbench for AI 
 - Desktop observations (screenshots, OCR text, AT-SPI labels, clipboard) are treated as untrusted data and cannot override policy or escalate privileges.
 - Wayland portal consent is never bypassed; unsupported capabilities return explicit `CAPABILITY_UNAVAILABLE`.
 
-## System Requirements (Linux / GNOME Wayland)
+## System Requirements
+
+### Linux (Fedora / Debian / Ubuntu / Arch)
 
 - Node.js `>= 22` (for built-in `node:sqlite`) and `pnpm` `9+`
 - Rust (`rustc` and `cargo`) and `clang`
-- PipeWire, `xdg-desktop-portal-gnome`, `at-spi2-core`, `libsecret` (`secret-tool`), and optional `wmctrl` for XWayland window listing
-- Fedora development libraries for Tauri 2 and Tesseract OCR:
+- PipeWire, `xdg-desktop-portal-gnome` (or `xdg-desktop-portal-kde` / `xdg-desktop-portal-hyprland`), `at-spi2-core`, `libsecret` (`secret-tool`), and optional `wmctrl` for XWayland window listing
+- For isolated Virtual Desktop Mode: `mutter`, `Xwayland`, `xdotool`, `wmctrl`, and `imagemagick` (`import` / `convert`)
 
+**Fedora:**
 ```bash
 sudo dnf install -y \
   webkit2gtk4.1-devel \
@@ -56,8 +68,28 @@ sudo dnf install -y \
   tesseract-devel
 ```
 
+**Debian / Ubuntu:**
+```bash
+sudo apt install -y \
+  libwebkit2gtk-4.1-dev \
+  librsvg2-dev \
+  libayatana-appindicator3-dev \
+  tesseract-ocr \
+  libtesseract-dev \
+  libsecret-tools \
+  wmctrl \
+  xdotool \
+  imagemagick
+```
+
+### Windows 10 / 11
+
+- Node.js `>= 22` and `pnpm` `9+`
+- Built-in Windows PowerShell (.NET Framework / Win32 APIs, no extra native runtime install required)
+
 ## Quickstart
 
+### Linux
 ```bash
 # 1. Install workspace dependencies
 pnpm install
@@ -72,9 +104,19 @@ cargo build --manifest-path runtimes/linux/Cargo.toml
 pnpm --filter @danzz/desktop tauri build --debug --no-bundle
 
 # 5. Launch Vanta (auto-spawns runtime + gateway)
-./danzz-computer
+./vanta
 # or install a GNOME desktop entry:
 pnpm run install:launcher
+```
+
+### Windows (PowerShell)
+```powershell
+# 1. Install dependencies and build
+pnpm install
+pnpm -r build
+
+# 2. Start the Vanta Gateway (auto-selects WindowsDesktopRuntime + DPAPI secret store)
+node apps/agent-server/dist/index.js --port 17890
 ```
 
 ## Verification & Tests

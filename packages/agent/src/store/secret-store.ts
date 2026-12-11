@@ -1,4 +1,7 @@
 import { spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
 export interface SecretStore {
   getSecret(name: string): Promise<string | null>;
@@ -138,6 +141,86 @@ export class LibsecretStore implements SecretStore {
       );
     }
   }
+}
+
+export class WindowsDpapiSecretStore implements SecretStore {
+  private readonly dirPath: string;
+  private readonly powershellBin: string;
+  private readonly timeoutMs: number;
+
+  constructor(options?: { dirPath?: string; powershellBin?: string; timeoutMs?: number }) {
+    const localAppData =
+      process.env.LOCALAPPDATA?.trim() || path.join(os.homedir(), "AppData", "Local");
+    this.dirPath = options?.dirPath ?? path.join(localAppData, "Vanta", "secrets");
+    this.powershellBin = options?.powershellBin ?? "powershell.exe";
+    this.timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  }
+
+  private secretFile(name: string): string {
+    const safe = name.replace(/[^a-zA-Z0-9._-]/g, "_");
+    return path.join(this.dirPath, `${safe}.dpapi`);
+  }
+
+  private runPs(script: string, stdinValue: string | null): Promise<SpawnResult> {
+    const encoded = Buffer.from(script, "utf16le").toString("base64");
+    return runSecretTool(
+      this.powershellBin,
+      ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded],
+      stdinValue,
+      this.timeoutMs
+    );
+  }
+
+  async getSecret(name: string): Promise<string | null> {
+    if (!name) throw new Error("Secret name must not be empty");
+    const filePath = this.secretFile(name);
+    if (!fs.existsSync(filePath)) return null;
+    const escapedPath = filePath.replace(/'/g, "''");
+    const script = `
+Add-Type -AssemblyName System.Security
+$raw = [IO.File]::ReadAllBytes('${escapedPath}')
+$dec = [System.Security.Cryptography.ProtectedData]::Unprotect($raw, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)
+[Console]::Out.Write([System.Text.Encoding]::UTF8.GetString($dec))
+`;
+    const res = await this.runPs(script, null);
+    if (res.code !== 0) {
+      throw new Error(`Windows DPAPI decrypt failed: ${res.stderr.trim()}`);
+    }
+    return res.stdout;
+  }
+
+  async setSecret(name: string, value: string): Promise<void> {
+    if (!name) throw new Error("Secret name must not be empty");
+    fs.mkdirSync(this.dirPath, { recursive: true });
+    const filePath = this.secretFile(name);
+    const escapedPath = filePath.replace(/'/g, "''");
+    const script = `
+Add-Type -AssemblyName System.Security
+$plain = [Console]::In.ReadToEnd()
+$bytes = [System.Text.Encoding]::UTF8.GetBytes($plain)
+$enc = [System.Security.Cryptography.ProtectedData]::Protect($bytes, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)
+[IO.File]::WriteAllBytes('${escapedPath}', $enc)
+`;
+    const res = await this.runPs(script, value);
+    if (res.code !== 0) {
+      throw new Error(`Windows DPAPI encrypt failed: ${res.stderr.trim()}`);
+    }
+  }
+
+  async deleteSecret(name: string): Promise<void> {
+    if (!name) throw new Error("Secret name must not be empty");
+    const filePath = this.secretFile(name);
+    if (fs.existsSync(filePath)) {
+      fs.unlinkSync(filePath);
+    }
+  }
+}
+
+export function createDefaultSecretStore(): SecretStore {
+  if (process.platform === "win32") {
+    return new WindowsDpapiSecretStore();
+  }
+  return new LibsecretStore();
 }
 
 export class InMemorySecretStore implements SecretStore {

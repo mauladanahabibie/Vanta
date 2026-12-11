@@ -404,7 +404,7 @@ export function ConnectView({
           content: JSON.stringify(
             {
               mcpServers: {
-                "danzz-computer-remote": {
+                "vanta-remote": {
                   command: "ssh",
                   args: [
                     sshTarget,

@@ -1,9 +1,9 @@
 {
-  "name": "danzz-computer",
+  "name": "vanta",
   "private": true,
   "packageManager": "pnpm@9.15.9",
   "scripts": {
-    "start": "./danzz-computer",
+    "start": "./vanta",
     "install:launcher": "./scripts/install-desktop-entry.sh",
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",

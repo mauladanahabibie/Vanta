@@ -22,3 +22,9 @@ export {
   type RuntimeMode,
   type RuntimeModeStatus
 } from "./switchable-runtime.js";
+export {
+  WindowsDesktopRuntime,
+  mapKeyToWindowsVk,
+  type PowerShellRunner,
+  type WindowsDesktopRuntimeOptions
+} from "./windows-desktop-runtime.js";

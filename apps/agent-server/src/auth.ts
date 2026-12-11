@@ -17,19 +17,25 @@ export function loadOrCreateAuthToken(
 ): string {
   const dir = path.dirname(tokenPath);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  fs.chmodSync(dir, 0o700);
+  if (process.platform !== "win32") {
+    fs.chmodSync(dir, 0o700);
+  }
 
   if (fs.existsSync(tokenPath)) {
     const existing = fs.readFileSync(tokenPath, "utf8").trim();
     if (existing.length > 0) {
-      fs.chmodSync(tokenPath, 0o600);
+      if (process.platform !== "win32") {
+        fs.chmodSync(tokenPath, 0o600);
+      }
       return existing;
     }
   }
 
   const token = randomBytes(TOKEN_BYTE_LENGTH).toString("hex");
   fs.writeFileSync(tokenPath, `${token}\n`, { encoding: "utf8", mode: 0o600 });
-  fs.chmodSync(tokenPath, 0o600);
+  if (process.platform !== "win32") {
+    fs.chmodSync(tokenPath, 0o600);
+  }
   return token;
 }
 

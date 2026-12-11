@@ -221,7 +221,7 @@ describe("mcp-server adapter and CLI", () => {
     const line = await responseLine;
     const parsed = JSON.parse(line) as { id: number; result?: { serverInfo?: { name?: string } } };
     expect(parsed.id).toBe(1);
-    expect(parsed.result?.serverInfo?.name).toBe("danzz-computer");
+    expect(parsed.result?.serverInfo?.name).toBe("vanta");
   });
 
   it("forwards gateway-backed MCP calls to /actions and /runtime/mode with scope checks", async () => {

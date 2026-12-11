@@ -638,7 +638,7 @@ export function createAgentServer(
         sendJson(res, 403, {
           error: {
             code: "APPROVAL_REQUIRED",
-            message: `External agent '${record.label}' is waiting for operator approval in Danzz Computer.`,
+            message: `External agent '${record.label}' is waiting for operator approval in Vanta.`,
             retryable: true
           },
           data: {

@@ -583,6 +583,10 @@ impl RuntimeBackend for ProbedFallbackBackend {
 pub fn live_backend_from_probe(probe: SessionProbe) -> Arc<dyn RuntimeBackend> {
     match probe.session {
         LinuxSession::GnomeWayland => Arc::new(GnomeWaylandBackend::from_probe(probe)),
+        // KDE Plasma, Hyprland, and other Wayland compositors share XDG Portal + PipeWire + AT-SPI2.
+        LinuxSession::HyprlandWayland | LinuxSession::OtherWayland if probe.portal_available => {
+            Arc::new(GnomeWaylandBackend::from_probe(probe))
+        }
         _ => Arc::new(ProbedFallbackBackend::from_probe(probe)),
     }
 }

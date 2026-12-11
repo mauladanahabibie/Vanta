@@ -21,6 +21,8 @@ export {
 export {
   InMemorySecretStore,
   LibsecretStore,
+  WindowsDpapiSecretStore,
+  createDefaultSecretStore,
   type LibsecretStoreOptions,
   type SecretStore
 } from "./store/secret-store.js";

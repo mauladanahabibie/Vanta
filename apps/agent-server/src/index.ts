@@ -11,19 +11,20 @@ import type {
 import {
   DesktopRuntimeError,
   SwitchableDesktopRuntime,
-  UdsDesktopRuntime
+  UdsDesktopRuntime,
+  WindowsDesktopRuntime
 } from "@danzz/runtime-client";
 import { EphemeralScreenshotStore, TesseractOcrEngine } from "@danzz/vision";
 import {
   AgentRunner,
   EventBus,
-  LibsecretStore,
   OPENCODE_HOP_BASE_URL,
   OpenAICompatProvider,
   OpenCodeHopProvider,
   PolicyEngine,
   SqliteStore,
   ToolRegistry,
+  createDefaultSecretStore,
   type LLMRequestOptions,
   type SecretStore,
   type TaskControl
@@ -47,12 +48,13 @@ export interface AgentServerCliOptions {
 }
 
 export function parseCliArgs(argv: string[]): AgentServerCliOptions {
+  const portEnv = process.env.VANTA_PORT ?? process.env.DANZZ_PORT;
   const opts: AgentServerCliOptions = {
-    host: process.env.DANZZ_HOST?.trim() || "127.0.0.1",
-    port: process.env.DANZZ_PORT ? Number(process.env.DANZZ_PORT) : 17890,
+    host: process.env.VANTA_HOST?.trim() || process.env.DANZZ_HOST?.trim() || "127.0.0.1",
+    port: portEnv ? Number(portEnv) : 17890,
     socketPath: process.env.DANZZ_RUNTIME_SOCKET?.trim() || undefined,
-    dbPath: process.env.DANZZ_DB_PATH?.trim() || undefined,
-    tokenPath: process.env.DANZZ_TOKEN_PATH?.trim() || undefined
+    dbPath: process.env.VANTA_DB_PATH?.trim() || process.env.DANZZ_DB_PATH?.trim() || undefined,
+    tokenPath: process.env.VANTA_TOKEN_PATH?.trim() || process.env.DANZZ_TOKEN_PATH?.trim() || undefined
   };
 
   for (let i = 0; i < argv.length; i++) {
@@ -170,10 +172,13 @@ export async function bootstrapAgentServer(
   opts: AgentServerCliOptions
 ): Promise<{ server: AgentServerInstance; shutdown: () => Promise<void> }> {
   const store = new SqliteStore(opts.dbPath);
-  const secretStore = new LibsecretStore();
+  const secretStore = createDefaultSecretStore();
   const policy = new PolicyEngine(store);
-  const hostRuntime = new UdsDesktopRuntime({ socketPath: opts.socketPath });
-  const runtime = new SwitchableDesktopRuntime(hostRuntime);
+  const switchable =
+    process.platform === "win32"
+      ? null
+      : new SwitchableDesktopRuntime(new UdsDesktopRuntime({ socketPath: opts.socketPath }));
+  const runtime = switchable ?? new WindowsDesktopRuntime();
   const screenshotStore = new EphemeralScreenshotStore();
   const ocrEngine = new TesseractOcrEngine();
   const eventBus = new EventBus();
@@ -203,7 +208,7 @@ export async function bootstrapAgentServer(
       secretStore,
       policy,
       runtime,
-      runtimeModeController: runtime,
+      runtimeModeController: switchable ?? undefined,
       registry,
       runner,
       screenshotStore,
@@ -218,7 +223,7 @@ export async function bootstrapAgentServer(
 
   const bound = await server.start();
   console.error(
-    `[danzz-agent-server] listening on http://${bound.host}:${bound.port}/api/v1`
+    `[vanta-agent-server] listening on http://${bound.host}:${bound.port}/api/v1`
   );
 
   const shutdown = async () => {
