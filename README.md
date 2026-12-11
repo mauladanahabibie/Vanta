@@ -28,12 +28,12 @@ Vanta is a local-first desktop automation gateway and operator workbench for AI 
 
 ## Architecture
 
-- `runtimes/linux/`: Rust workspace (`danzz-runtime-proto` and `danzz-runtime-linux`). Interactive session daemon for GNOME Wayland `ScreenCast` + `RemoteDesktop` portals (`ashpd`), PipeWire frame capture with JPEG downscaling and pixel redaction, AT-SPI2 + XWayland (`wmctrl`) window listing, and Unix Domain Socket RPC (`0600`, `SO_PEERCRED` peer UID verification).
+- `runtimes/linux/`: Rust workspace (`danzz-runtime-proto` and `danzz-runtime-linux`). Interactive session daemon for Linux Wayland (`GNOME`, `KDE Plasma`, `Hyprland`, and other XDG Portal compositors) using `ScreenCast` + `RemoteDesktop` portals (`ashpd`), PipeWire frame capture with JPEG downscaling and pixel redaction, AT-SPI2 + XWayland (`wmctrl`) window listing, and Unix Domain Socket RPC (`0600`, `SO_PEERCRED` peer UID verification).
 - `schemas/`: JSON Schema Draft 2020-12 definitions for all 18 desktop tools, capabilities, and WebSocket event envelopes.
 - `packages/contracts`: Shared TypeScript contracts and `Ajv2020` schema validation.
 - `packages/runtime-client`: `UdsDesktopRuntime` (with RPC ping heartbeat and auto-recovery watchdog), `VirtualDesktopRuntime` (headless Mutter + Xwayland isolated display), `SwitchableDesktopRuntime`, `WindowsDesktopRuntime` (Win32 `SendInput`, multi-monitor GDI+ capture, UI Automation), and `FakeDesktopRuntime`.
 - `packages/vision`: `EphemeralScreenshotStore` (in-memory ring buffer, never written to disk by default), `TesseractOcrEngine`, and untrusted observation wrapping.
-- `packages/agent`: `SqliteStore` (`node:sqlite`), `LibsecretStore` (OS Secret Service via `secret-tool`), `PolicyEngine`, `PrivacyGuard`, `ToolRegistry`, `OpenAICompatProvider`, `OpenCodeHopProvider`, `EventBus`, and `AgentRunner`.
+- `packages/agent`: `SqliteStore` (`node:sqlite`), `LibsecretStore` (Linux OS Secret Service via `secret-tool`), `WindowsDpapiSecretStore` (Windows DPAPI `CurrentUser`), `PolicyEngine`, `PrivacyGuard`, `ToolRegistry`, `OpenAICompatProvider`, `OpenCodeHopProvider`, `EventBus`, and `AgentRunner`.
 - `apps/agent-server`: Local HTTP/WS/MJPEG gateway (`127.0.0.1:17890` by default) with per-install `0600` bearer token authentication, RPC health probe (`/api/v1/health/rpc`), runtime mode switching (`/api/v1/runtime/mode`), and emergency stop (`/api/v1/emergency-stop`).
 - `apps/mcp-server`: MCP STDIO server supporting both direct runtime mode and gateway-backed mode (`--gateway http://127.0.0.1:17890`) with Virtual Desktop switching (`runtime.get_mode`, `runtime.set_mode`).
 - `skills/vanta/SKILL.md`: Built-in agent skill teaching AI coding agents how to use Vanta MCP tools, Virtual Desktop Mode, coordinate rules, and privacy guardrails.
@@ -43,7 +43,7 @@ Vanta is a local-first desktop automation gateway and operator workbench for AI 
 ## Security & Privacy Model
 
 - Local gateway binds to `127.0.0.1:17890` by default and requires a `0600` bearer token (`~/.local/share/danzz-computer/auth.token`).
-- LLM API keys are stored in the OS Secret Service (`libsecret` / `secret-tool`) and are never written to SQLite, logs, or returned over HTTP.
+- LLM API keys are stored in the OS Secret Service (`libsecret` / `secret-tool` on Linux) or encrypted via Windows DPAPI (`CurrentUser` on Windows) and are never written to SQLite, logs, or returned over HTTP.
 - Screenshots stay ephemeral in RAM by default.
 - Desktop observations (screenshots, OCR text, AT-SPI labels, clipboard) are treated as untrusted data and cannot override policy or escalate privileges.
 - Wayland portal consent is never bypassed; unsupported capabilities return explicit `CAPABILITY_UNAVAILABLE`.
@@ -117,7 +117,18 @@ pnpm -r build
 
 # 2. Start the Vanta Gateway (auto-selects WindowsDesktopRuntime + DPAPI secret store)
 node apps/agent-server/dist/index.js --port 17890
+
+# 3. (Optional) Register Vanta MCP + skill in your local coding agents
+node scripts/install-agent-integrations.mjs
 ```
+
+Note: On Windows, the Gateway (`apps/agent-server`), MCP STDIO server (`apps/mcp-server`), and REST/MJPEG API run natively via Node.js. The Tauri desktop shell single-instance lock (`apps/desktop/src-tauri`) currently targets Linux (`UnixListener`); on Windows you can run the web workbench UI with `pnpm --filter @danzz/desktop dev`.
+
+## Environment Variables
+
+- `VANTA_HOST` / `VANTA_PORT`: Gateway bind address and port (default `127.0.0.1` and `17890`)
+- `VANTA_DB_PATH` / `VANTA_TOKEN_PATH`: Override SQLite database or bearer token path
+- `VANTA_GATEWAY_URL` / `VANTA_TOKEN`: Gateway URL and bearer token for `apps/mcp-server` (auto-reads `~/.local/share/danzz-computer/auth.token` by default)
 
 ## Verification & Tests
 
